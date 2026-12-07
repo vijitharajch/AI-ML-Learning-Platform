@@ -1,0 +1,3 @@
+const BASE=import.meta.env.VITE_API_URL||'http://127.0.0.1:8000';
+async function req(path,opts={}){const r=await fetch(BASE+path,{headers:{'Content-Type':'application/json',...(opts.headers||{})},...opts});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.detail||'API request failed');return d}
+export const api={health:()=>req('/api/health'),chat:b=>req('/api/chat',{method:'POST',body:JSON.stringify(b)}),quiz:b=>req('/api/quiz',{method:'POST',body:JSON.stringify(b)}),progress:()=>req('/api/progress'),save:b=>req('/api/progress',{method:'POST',body:JSON.stringify(b)}),recommend:()=>req('/api/recommendations'),feedback:b=>req('/api/feedback',{method:'POST',body:JSON.stringify(b)})};

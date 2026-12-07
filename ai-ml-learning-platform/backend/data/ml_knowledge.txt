@@ -1,0 +1,39 @@
+Machine Learning overview
+
+Machine Learning is a field of artificial intelligence in which systems learn patterns from data to make predictions or decisions. Common categories include supervised learning, unsupervised learning, and reinforcement learning. A workflow includes problem definition, data collection, preprocessing, train-validation-test splitting, model training, evaluation, and monitoring.
+
+Linear regression
+
+Linear regression predicts a continuous target using a linear relationship between input features and output. In the single-feature case, y_hat = b0 + b1*x. Parameters are commonly estimated by minimizing squared residuals. Evaluate regression with MAE, MSE, RMSE, and R-squared.
+
+Logistic regression
+
+Logistic regression is a supervised classification algorithm. It applies the logistic sigmoid function to a linear combination of features to estimate a probability between zero and one. Common metrics include precision, recall, F1-score, ROC-AUC, and confusion matrix.
+
+Decision trees
+
+A decision tree recursively splits data using feature-based rules. Classification split quality can use Gini impurity or entropy. Trees are interpretable but can overfit. Limit depth, require minimum samples per leaf, or prune the tree.
+
+Random forests
+
+A random forest is an ensemble of decision trees trained on bootstrap samples and random feature subsets. Classification commonly uses majority voting; regression averages predictions. It often reduces variance compared with one deep tree.
+
+K-nearest neighbors
+
+K-nearest neighbors predicts from nearby training examples. It is sensitive to feature scale, so scaling is often important. A small k can overfit noise; a large k can smooth away local structure.
+
+K-means clustering
+
+K-means is an unsupervised algorithm that partitions observations into k clusters by assigning points to the nearest centroid and updating centroids. It is sensitive to scaling, initialization and outliers.
+
+Neural networks
+
+A neural network consists of layers of units that apply weighted sums and nonlinear activation functions. Training commonly uses backpropagation and gradient-based optimization. Regularization, dropout and early stopping can help reduce overfitting.
+
+Model evaluation and data leakage
+
+Separate training, validation and test data. Data leakage occurs when information unavailable at prediction time influences training or evaluation. Fit preprocessing transformations on training data only, then apply them to validation and test data.
+
+Overfitting and regularization
+
+Overfitting occurs when a model captures noise in training data and performs poorly on unseen data. Regularization penalizes model complexity; examples include L1 and L2 penalties. Cross-validation, pruning, dropout and early stopping can also help.
