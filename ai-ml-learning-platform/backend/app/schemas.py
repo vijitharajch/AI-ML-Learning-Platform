@@ -1,7 +1,10 @@
 import re
 from datetime import datetime
-from typing import Any, Dict, List, Literal, Optional
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from typing import Any, Dict, List, Literal, Optional, Union
+
+from pydantic import (
+    BaseModel, ConfigDict, Field, field_validator, model_validator
+)
 
 AllowedLevel = Literal["beginner", "intermediate", "advanced"]
 AllowedPreference = Literal["text", "code", "visual", "audio"]
@@ -31,6 +34,7 @@ class ChatRequest(BaseModel):
     level: AllowedLevel = "beginner"
     preference: AllowedPreference = "text"
     history: List[Dict[str, Any]] = Field(default_factory=list, max_length=50)
+    adaptive: bool = False
 
     @field_validator("message")
     @classmethod
@@ -47,6 +51,27 @@ class QuizRequest(BaseModel):
     topic: str = Field(min_length=1, max_length=120)
     level: AllowedLevel = "beginner"
     count: int = Field(default=5, ge=3, le=10)
+    adaptive: bool = False
+
+
+class QuizEvaluateRequest(BaseModel):
+    quiz_id: str = Field(min_length=1, max_length=128)
+    answers: Optional[Union[List[Any], Dict[str, Any]]] = None
+    user_answers: Optional[Union[List[Any], Dict[str, Any]]] = None
+    save_progress: bool = False
+    preference: AllowedPreference = "text"
+
+    @model_validator(mode="after")
+    def ensure_answers_present(self):
+        if self.answers is None and self.user_answers is None:
+            raise ValueError("Either 'answers' or 'user_answers' must be provided.")
+        return self
+
+
+class DiagramRequest(BaseModel):
+    topic: str = Field(min_length=1, max_length=120)
+    level: AllowedLevel = "beginner"
+    adaptive: bool = False
 
     @field_validator("topic")
     @classmethod
