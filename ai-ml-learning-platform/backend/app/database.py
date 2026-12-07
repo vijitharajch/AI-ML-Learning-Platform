@@ -1,15 +1,101 @@
 import os
-from sqlalchemy import create_engine
-from sqlalchemy.orm import declarative_base, sessionmaker
+from pathlib import Path
+from dotenv import load_dotenv
+from sqlalchemy import create_engine, event
+from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
-URL = os.getenv("DATABASE_URL", "sqlite:///./learning_platform.db")
-engine = create_engine(URL, connect_args={"check_same_thread": False} if URL.startswith("sqlite") else {})
+BACKEND_DIR = Path(__file__).resolve().parent.parent
+load_dotenv(BACKEND_DIR / ".env")
+
+DEFAULT_DB_PATH = BACKEND_DIR / "learning_platform.db"
+DEFAULT_DATABASE_URL = f"sqlite:///{DEFAULT_DB_PATH.as_posix()}"
+
+URL = os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL).strip() or DEFAULT_DATABASE_URL
+if not URL.startswith("sqlite"):
+    raise ValueError("Only SQLite databases are supported (DATABASE_URL must start with 'sqlite').")
+
+
+def enable_sqlite_foreign_keys(target_engine) -> None:
+    """Ensure SQLite enforces foreign key constraints on every connection."""
+    @event.listens_for(target_engine, "connect")
+    def _set_sqlite_pragma(dbapi_connection, _connection_record):
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.close()
+
+
+engine = create_engine(URL, connect_args={"check_same_thread": False})
+enable_sqlite_foreign_keys(engine)
+
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
 
+
 def get_db():
+    """Yield a database session per request and ensure rollback/cleanup."""
     db = SessionLocal()
     try:
         yield db
+    except Exception:
+        db.rollback()
+        raise
     finally:
         db.close()
+
+
+def init_db(bind_engine=None) -> None:
+    """Create all ORM tables if they do not already exist."""
+    from . import models  # noqa: F401
+
+    Base.metadata.create_all(bind=bind_engine or engine)
+
+
+SAMPLE_QUIZ_ATTEMPTS = (
+    ("Introduction to Machine Learning", 4, 5, "text"),
+    ("Linear Regression", 3, 5, "code"),
+    ("Model Evaluation", 5, 5, "visual"),
+)
+
+SAMPLE_FEEDBACK = (
+    ("Introduction to Machine Learning", 5, "text"),
+    ("Linear Regression", 4, "code"),
+)
+
+
+def seed_sample_data(db: Session) -> dict:
+    """Insert initial sample records idempotently without duplicating existing rows."""
+    from .models import Feedback, QuizAttempt
+
+    attempts_added = 0
+    feedback_added = 0
+
+    if db.query(QuizAttempt.id).first() is None:
+        for topic, score, total, preference in SAMPLE_QUIZ_ATTEMPTS:
+            db.add(
+                QuizAttempt(
+                    topic=topic,
+                    score=score,
+                    total=total,
+                    preference=preference,
+                )
+            )
+            attempts_added += 1
+
+    if db.query(Feedback.id).first() is None:
+        for topic, rating, preference in SAMPLE_FEEDBACK:
+            db.add(
+                Feedback(
+                    topic=topic,
+                    rating=rating,
+                    preference=preference,
+                )
+            )
+            feedback_added += 1
+
+    if attempts_added or feedback_added:
+        db.commit()
+
+    return {
+        "quiz_attempts_added": attempts_added,
+        "feedback_added": feedback_added,
+    }
