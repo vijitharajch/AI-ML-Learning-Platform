@@ -1,7 +1,9 @@
+
 import os
 from pathlib import Path
+
 from dotenv import load_dotenv
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -11,12 +13,18 @@ DEFAULT_DB_PATH = BACKEND_DIR / "learning_platform.db"
 DEFAULT_DATABASE_URL = f"sqlite:///{DEFAULT_DB_PATH.as_posix()}"
 
 URL = os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL).strip() or DEFAULT_DATABASE_URL
+
 if not URL.startswith("sqlite"):
-    raise ValueError("Only SQLite databases are supported (DATABASE_URL must start with 'sqlite').")
+    raise ValueError(
+        "Only SQLite databases are supported (DATABASE_URL must start with 'sqlite')."
+    )
+
+engine = create_engine(URL, connect_args={"check_same_thread": False})
 
 
 def enable_sqlite_foreign_keys(target_engine) -> None:
     """Ensure SQLite enforces foreign key constraints on every connection."""
+
     @event.listens_for(target_engine, "connect")
     def _set_sqlite_pragma(dbapi_connection, _connection_record):
         cursor = dbapi_connection.cursor()
@@ -24,11 +32,39 @@ def enable_sqlite_foreign_keys(target_engine) -> None:
         cursor.close()
 
 
-engine = create_engine(URL, connect_args={"check_same_thread": False})
 enable_sqlite_foreign_keys(engine)
 
 SessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=engine)
 Base = declarative_base()
+
+
+def ensure_schema(target_engine=engine):
+    """Create missing tables and safely add user_id columns."""
+    Base.metadata.create_all(bind=target_engine)
+    inspector = inspect(target_engine)
+
+    with target_engine.begin() as conn:
+        for table_name in ("quiz_attempts", "feedback"):
+            if table_name not in inspector.get_table_names():
+                continue
+
+            columns = {
+                col["name"] for col in inspector.get_columns(table_name)
+            }
+
+            if "user_id" not in columns:
+                conn.execute(
+                    text(
+                        f"ALTER TABLE {table_name} "
+                        "ADD COLUMN user_id INTEGER REFERENCES users(id)"
+                    )
+                )
+                conn.execute(
+                    text(
+                        f"CREATE INDEX IF NOT EXISTS ix_{table_name}_user_id "
+                        f"ON {table_name} (user_id)"
+                    )
+                )
 
 
 def get_db():
