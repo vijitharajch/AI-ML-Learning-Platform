@@ -1,4 +1,5 @@
 import os
+from contextlib import asynccontextmanager
 from pathlib import Path
 from dotenv import load_dotenv
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
@@ -6,14 +7,26 @@ from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from sqlalchemy import func
-from .database import Base, engine, get_db
+from .database import SessionLocal, get_db, init_db, seed_sample_data
 from .models import QuizAttempt, Feedback
 from .schemas import ChatRequest, QuizRequest, ProgressRequest, FeedbackRequest
 from .ai import tutor, quiz
 from .rag import Retriever
 
-Base.metadata.create_all(bind=engine)
-app=FastAPI(title="LearnML API", version="1.0.0")
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    init_db()
+    if os.getenv("AUTO_SEED_DB", "true").lower() == "true":
+        db = SessionLocal()
+        try:
+            seed_sample_data(db)
+        finally:
+            db.close()
+    yield
+
+
+app=FastAPI(title="LearnML API", version="1.0.0", lifespan=lifespan)
 origins=[x.strip() for x in os.getenv("FRONTEND_ORIGINS","http://localhost:5173").split(",")]
 app.add_middleware(CORSMiddleware, allow_origins=origins, allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
 retriever=Retriever()
@@ -48,7 +61,7 @@ def save_progress(payload:ProgressRequest,db:Session=Depends(get_db)):
 
 @app.get("/api/progress")
 def get_progress(db:Session=Depends(get_db)):
-    rows=db.query(QuizAttempt).order_by(QuizAttempt.created_at.desc()).limit(100).all()
+    rows=db.query(QuizAttempt).order_by(QuizAttempt.created_at.desc(), QuizAttempt.id.desc()).limit(100).all()
     attempts=[{"id":r.id,"topic":r.topic,"score":r.score,"total":r.total,"percentage":round(100*r.score/r.total),"preference":r.preference,"created_at":r.created_at.isoformat() if r.created_at else None} for r in rows]
     return {"attempts":attempts,"total_attempts":len(attempts),"average_score":round(sum(a["percentage"] for a in attempts)/len(attempts)) if attempts else 0}
 
