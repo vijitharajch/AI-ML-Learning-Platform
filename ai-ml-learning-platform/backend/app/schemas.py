@@ -1,8 +1,11 @@
-from typing import Any, Dict, List, Literal
-from pydantic import BaseModel, Field, field_validator, model_validator
+import re
+from datetime import datetime
+from typing import Any, Dict, List, Literal, Optional
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 AllowedLevel = Literal["beginner", "intermediate", "advanced"]
 AllowedPreference = Literal["text", "code", "visual", "audio"]
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
 def _strip_non_empty(value: str, field_name: str) -> str:
@@ -14,6 +17,13 @@ def _strip_non_empty(value: str, field_name: str) -> str:
 
 def _normalize_choice(value: str) -> str:
     return value.strip().lower()
+
+
+def _normalize_email(value: str) -> str:
+    cleaned = value.strip().lower()
+    if not cleaned or len(cleaned) > 255 or not _EMAIL_RE.match(cleaned):
+        raise ValueError("Invalid email address")
+    return cleaned
 
 
 class ChatRequest(BaseModel):
@@ -86,3 +96,69 @@ class FeedbackRequest(BaseModel):
     @classmethod
     def normalize_preference(cls, value: str) -> str:
         return _normalize_choice(value) if isinstance(value, str) else value
+
+
+class RegisterRequest(BaseModel):
+    full_name: str = Field(min_length=2, max_length=120)
+    email: str = Field(min_length=3, max_length=255)
+    password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("full_name")
+    @classmethod
+    def validate_full_name(cls, value: str) -> str:
+        cleaned = _strip_non_empty(value, "full_name")
+        if len(cleaned) < 2:
+            raise ValueError("full_name must be at least 2 characters")
+        return cleaned
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str) -> str:
+        return _normalize_email(value)
+
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("password must not be blank")
+        return value
+
+
+class LoginRequest(BaseModel):
+    email: str = Field(min_length=3, max_length=255)
+    password: str = Field(min_length=1, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def validate_email(cls, value: str) -> str:
+        return _normalize_email(value)
+
+    @field_validator("password")
+    @classmethod
+    def validate_password(cls, value: str) -> str:
+        if not value:
+            raise ValueError("password must not be empty")
+        return value
+
+
+class UserResponse(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    full_name: str
+    email: str
+    created_at: Optional[datetime] = None
+
+
+class RegisterResponse(BaseModel):
+    message: str = "Account created successfully"
+    user: UserResponse
+
+
+class AuthResponse(BaseModel):
+    authenticated: bool = True
+    user: UserResponse
+
+
+class LogoutResponse(BaseModel):
+    logged_out: bool = True

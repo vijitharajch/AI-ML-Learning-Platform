@@ -8,7 +8,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.orm import sessionmaker
 
 BACKEND_DIR = Path(__file__).resolve().parent.parent
@@ -23,9 +23,10 @@ os.environ.pop("GROQ_API_KEY", None)
 os.environ.pop("OPENAI_API_KEY", None)
 
 from app import ai as ai_module  # noqa: E402
+from app import auth as auth_module  # noqa: E402
 from app import main as main_module  # noqa: E402
-from app.database import Base, engine as startup_engine, get_db  # noqa: E402
-from app.models import Feedback, QuizAttempt  # noqa: E402
+from app.database import Base, engine as startup_engine, ensure_schema, get_db  # noqa: E402
+from app.models import Feedback, QuizAttempt, User, UserSession  # noqa: E402
 
 
 def _cleanup_startup_dir():
@@ -338,7 +339,28 @@ def test_quiz_raises_error_when_retry_limit_exhausted(client, monkeypatch):
     assert "Could not generate 5 valid unique quiz questions" in res.json()["detail"]
 
 
+def _register_and_login(
+    test_client: TestClient,
+    full_name: str = "Alice Learner",
+    email: str = "alice@example.com",
+    password: str = "StrongPass123!",
+):
+    reg_res = test_client.post(
+        "/api/auth/register",
+        json={"full_name": full_name, "email": email, "password": password},
+    )
+    assert reg_res.status_code == 201
+    login_res = test_client.post(
+        "/api/auth/login",
+        json={"email": email, "password": password},
+    )
+    assert login_res.status_code == 200
+    return login_res.json()["user"]
+
+
 def test_progress_and_recommendations_accuracy(client, db_session_factory):
+    user = _register_and_login(client)
+
     empty_prog = client.get("/api/progress")
     assert empty_prog.status_code == 200
     assert empty_prog.json() == {"attempts": [], "total_attempts": 0, "average_score": 0}
@@ -380,10 +402,10 @@ def test_progress_and_recommendations_accuracy(client, db_session_factory):
     )
     assert invalid_score.status_code == 422
 
-    # Verify total_attempts and average_score aggregate across >100 rows.
+    # Verify total_attempts and average_score aggregate across >100 rows for this user.
     with db_session_factory() as db:
         for _ in range(101):
-            db.add(QuizAttempt(topic="Extra Topic", score=5, total=5, preference="text"))
+            db.add(QuizAttempt(user_id=user["id"], topic="Extra Topic", score=5, total=5, preference="text"))
         db.commit()
 
     large_prog = client.get("/api/progress").json()
@@ -392,6 +414,8 @@ def test_progress_and_recommendations_accuracy(client, db_session_factory):
 
 
 def test_feedback_persistence_and_validation(client, db_session_factory):
+    user = _register_and_login(client, full_name="Bob Feedback", email="bob@example.com")
+
     res = client.post(
         "/api/feedback",
         json={"topic": "  Random Forest  ", "rating": 5, "preference": " Visual "},
@@ -402,6 +426,7 @@ def test_feedback_persistence_and_validation(client, db_session_factory):
     with db_session_factory() as db:
         rows = db.query(Feedback).all()
         assert len(rows) == 1
+        assert rows[0].user_id == user["id"]
         assert rows[0].topic == "Random Forest"
         assert rows[0].rating == 5
         assert rows[0].preference == "visual"
@@ -417,3 +442,215 @@ def test_feedback_persistence_and_validation(client, db_session_factory):
         json={"topic": "   ", "rating": 4, "preference": "text"},
     )
     assert bad_topic.status_code == 422
+
+
+def test_auth_register_validation_and_duplicate_email(client, db_session_factory):
+    res = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "  Alice Johnson  ",
+            "email": "  Alice.Johnson@Example.COM ",
+            "password": "MySecretPassword99!",
+        },
+    )
+    assert res.status_code == 201
+    body = res.json()
+    assert body["user"]["full_name"] == "Alice Johnson"
+    assert body["user"]["email"] == "alice.johnson@example.com"
+    assert "password" not in body["user"]
+    assert "password_hash" not in body["user"]
+
+    with db_session_factory() as db:
+        saved = db.query(User).filter(User.email == "alice.johnson@example.com").one()
+        assert saved.password_hash.startswith("$argon2")
+        assert saved.password_hash != "MySecretPassword99!"
+
+    dup_res = client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "Another Alice",
+            "email": "ALICE.JOHNSON@example.com",
+            "password": "AnotherPassword123!",
+        },
+    )
+    assert dup_res.status_code == 409
+
+    bad_email = client.post(
+        "/api/auth/register",
+        json={"full_name": "Alice", "email": "not-an-email", "password": "Password123!"},
+    )
+    assert bad_email.status_code == 422
+
+    short_pw = client.post(
+        "/api/auth/register",
+        json={"full_name": "Alice", "email": "short@example.com", "password": "123"},
+    )
+    assert short_pw.status_code == 422
+
+    blank_name = client.post(
+        "/api/auth/register",
+        json={"full_name": "   ", "email": "blank@example.com", "password": "Password123!"},
+    )
+    assert blank_name.status_code == 422
+
+
+def test_auth_login_invalid_password_me_and_logout(client, db_session_factory):
+    assert client.get("/api/auth/me").status_code == 401
+
+    client.post(
+        "/api/auth/register",
+        json={"full_name": "Sam Patel", "email": "sam@example.com", "password": "CorrectPassword1!"},
+    )
+
+    bad_pw = client.post(
+        "/api/auth/login",
+        json={"email": "sam@example.com", "password": "WrongPassword1!"},
+    )
+    assert bad_pw.status_code == 401
+    assert auth_module.get_session_cookie_name() not in client.cookies
+
+    unknown_email = client.post(
+        "/api/auth/login",
+        json={"email": "nobody@example.com", "password": "CorrectPassword1!"},
+    )
+    assert unknown_email.status_code == 401
+
+    login_res = client.post(
+        "/api/auth/login",
+        json={"email": "SAM@example.com", "password": "CorrectPassword1!"},
+    )
+    assert login_res.status_code == 200
+    login_data = login_res.json()
+    assert login_data["authenticated"] is True
+    assert login_data["user"]["email"] == "sam@example.com"
+    assert "password_hash" not in login_data["user"]
+
+    cookie_name = auth_module.get_session_cookie_name()
+    set_cookie_header = login_res.headers.get("set-cookie", "").lower()
+    assert f"{cookie_name.lower()}=" in set_cookie_header
+    assert "httponly" in set_cookie_header
+    session_cookie_value = client.cookies.get(cookie_name)
+    assert session_cookie_value
+
+    me_res = client.get("/api/auth/me")
+    assert me_res.status_code == 200
+    me_data = me_res.json()
+    assert me_data["full_name"] == "Sam Patel"
+    assert me_data["email"] == "sam@example.com"
+    assert "password_hash" not in me_data
+
+    logout_res = client.post("/api/auth/logout")
+    assert logout_res.status_code == 200
+    assert logout_res.json() == {"logged_out": True}
+
+    assert client.get("/api/auth/me").status_code == 401
+
+    # Replaying the old cookie after logout must also be rejected because the DB session was revoked.
+    with TestClient(main_module.app) as replay_client:
+        replay_client.cookies.set(cookie_name, session_cookie_value)
+        replay_res = replay_client.get("/api/auth/me")
+        assert replay_res.status_code == 401
+
+    with db_session_factory() as db:
+        assert db.query(UserSession).count() == 0
+
+
+def test_protected_endpoints_require_auth_and_isolate_user_data(client):
+    # All user-specific endpoints reject unauthenticated requests.
+    assert client.get("/api/auth/me").status_code == 401
+    assert client.get("/api/progress").status_code == 401
+    assert (
+        client.post(
+            "/api/progress",
+            json={"topic": "Linear Regression", "score": 4, "total": 5, "preference": "text"},
+        ).status_code
+        == 401
+    )
+    assert client.get("/api/recommendations").status_code == 401
+    assert (
+        client.post(
+            "/api/feedback",
+            json={"topic": "Linear Regression", "rating": 5, "preference": "text"},
+        ).status_code
+        == 401
+    )
+
+    # User A saves progress
+    _register_and_login(client, full_name="User A", email="usera@example.com", password="PasswordA123!")
+    assert (
+        client.post(
+            "/api/progress",
+            json={"topic": "Neural Networks", "score": 1, "total": 5, "preference": "code"},
+        ).status_code
+        == 200
+    )
+    assert client.post("/api/auth/logout").status_code == 200
+
+    # User B logs in and must not see User A's progress or recommendations
+    _register_and_login(client, full_name="User B", email="userb@example.com", password="PasswordB123!")
+    b_progress = client.get("/api/progress").json()
+    assert b_progress == {"attempts": [], "total_attempts": 0, "average_score": 0}
+    b_recs = client.get("/api/recommendations").json()["recommendations"]
+    assert "Revise Neural Networks" not in " ".join(b_recs)
+
+
+def test_cookie_settings_and_cors_credentials(client, monkeypatch):
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.delenv("COOKIE_SECURE", raising=False)
+    monkeypatch.delenv("COOKIE_SAMESITE", raising=False)
+    dev_cfg = auth_module.get_cookie_settings()
+    assert dev_cfg == {"httponly": True, "secure": False, "samesite": "lax", "path": "/"}
+
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    prod_cfg = auth_module.get_cookie_settings()
+    assert prod_cfg == {"httponly": True, "secure": True, "samesite": "none", "path": "/"}
+
+    cors_res = client.get("/api/health", headers={"Origin": "http://localhost:5173"})
+    assert cors_res.headers.get("access-control-allow-origin") == "http://localhost:5173"
+    assert cors_res.headers.get("access-control-allow-credentials") == "true"
+
+
+def test_ensure_schema_preserves_legacy_records(tmp_path):
+    legacy_db = tmp_path / "legacy.db"
+    legacy_engine = create_engine(
+        f"sqlite:///{legacy_db}",
+        connect_args={"check_same_thread": False},
+    )
+    try:
+        with legacy_engine.begin() as conn:
+            conn.execute(
+                text(
+                    "CREATE TABLE quiz_attempts ("
+                    "id INTEGER PRIMARY KEY, topic VARCHAR(120) NOT NULL, "
+                    "score INTEGER NOT NULL, total INTEGER NOT NULL, "
+                    "preference VARCHAR(30), created_at DATETIME)"
+                )
+            )
+            conn.execute(
+                text(
+                    "CREATE TABLE feedback ("
+                    "id INTEGER PRIMARY KEY, topic VARCHAR(120) NOT NULL, "
+                    "rating INTEGER NOT NULL, preference VARCHAR(30), created_at DATETIME)"
+                )
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO quiz_attempts (topic, score, total, preference) "
+                    "VALUES ('Legacy Topic', 4, 5, 'text')"
+                )
+            )
+
+        ensure_schema(legacy_engine)
+
+        inspector = inspect(legacy_engine)
+        assert "users" in inspector.get_table_names()
+        assert "user_sessions" in inspector.get_table_names()
+        assert "user_id" in {c["name"] for c in inspector.get_columns("quiz_attempts")}
+        assert "user_id" in {c["name"] for c in inspector.get_columns("feedback")}
+
+        with legacy_engine.connect() as conn:
+            rows = conn.execute(text("SELECT topic, score, total, user_id FROM quiz_attempts")).fetchall()
+            assert len(rows) == 1
+            assert tuple(rows[0]) == ("Legacy Topic", 4, 5, None)
+    finally:
+        legacy_engine.dispose()

@@ -4,24 +4,37 @@ from dotenv import load_dotenv
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy import func
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .ai import ai_provider, is_ai_configured, quiz, tutor
-from .database import Base, engine, get_db
-from .models import Feedback, QuizAttempt
+from .auth import create_user_session, get_current_user, hash_password, revoke_user_session, verify_password
+from .database import engine, ensure_schema, get_db
+from .models import Feedback, QuizAttempt, User
 from .rag import Retriever
-from .schemas import ChatRequest, FeedbackRequest, ProgressRequest, QuizRequest
+from .schemas import (
+    AuthResponse,
+    ChatRequest,
+    FeedbackRequest,
+    LoginRequest,
+    LogoutResponse,
+    ProgressRequest,
+    QuizRequest,
+    RegisterRequest,
+    RegisterResponse,
+    UserResponse,
+)
 
 
 def _parse_origins(raw_origins: str | None) -> list[str]:
     raw = raw_origins if raw_origins and raw_origins.strip() else "http://localhost:5173,http://127.0.0.1:5173"
-    return [origin.strip() for origin in raw.split(",") if origin.strip()]
+    return [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
 
 
-Base.metadata.create_all(bind=engine)
+ensure_schema(engine)
 app = FastAPI(title="LearnML API", version="1.0.0")
 origins = _parse_origins(os.getenv("FRONTEND_ORIGINS"))
 app.add_middleware(
@@ -98,12 +111,68 @@ def create_quiz(payload: QuizRequest):
         raise HTTPException(status_code=502, detail=f"Quiz generation failed: {exc}")
 
 
+@app.post("/api/auth/register", status_code=status.HTTP_201_CREATED, response_model=RegisterResponse)
+def register(payload: RegisterRequest, db: Session = Depends(get_db)):
+    existing = db.query(User).filter(User.email == payload.email).first()
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists",
+        )
+
+    user = User(
+        full_name=payload.full_name,
+        email=payload.email,
+        password_hash=hash_password(payload.password),
+    )
+    db.add(user)
+    try:
+        db.commit()
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="An account with this email already exists",
+        )
+    db.refresh(user)
+    return RegisterResponse(user=UserResponse.model_validate(user))
+
+
+@app.post("/api/auth/login", response_model=AuthResponse)
+def login(payload: LoginRequest, response: Response, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.email == payload.email).first()
+    if not user or not user.is_active or not verify_password(payload.password, user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid email or password",
+        )
+
+    create_user_session(db, user, response)
+    return AuthResponse(authenticated=True, user=UserResponse.model_validate(user))
+
+
+@app.get("/api/auth/me", response_model=UserResponse)
+def get_me(current_user: User = Depends(get_current_user)):
+    return UserResponse.model_validate(current_user)
+
+
+@app.post("/api/auth/logout", response_model=LogoutResponse)
+def logout(request: Request, response: Response, db: Session = Depends(get_db)):
+    revoke_user_session(request, response, db)
+    return LogoutResponse(logged_out=True)
+
+
 @app.post("/api/progress")
-def save_progress(payload: ProgressRequest, db: Session = Depends(get_db)):
+def save_progress(
+    payload: ProgressRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     if payload.score > payload.total:
         raise HTTPException(status_code=400, detail="Score cannot exceed total")
     db.add(
         QuizAttempt(
+            user_id=current_user.id,
             topic=payload.topic,
             score=payload.score,
             total=payload.total,
@@ -115,14 +184,22 @@ def save_progress(payload: ProgressRequest, db: Session = Depends(get_db)):
 
 
 @app.get("/api/progress")
-def get_progress(db: Session = Depends(get_db)):
-    total_attempts, avg_percentage = db.query(
-        func.count(QuizAttempt.id),
-        func.avg(QuizAttempt.score * 100.0 / QuizAttempt.total),
-    ).one()
+def get_progress(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    total_attempts, avg_percentage = (
+        db.query(
+            func.count(QuizAttempt.id),
+            func.avg(QuizAttempt.score * 100.0 / QuizAttempt.total),
+        )
+        .filter(QuizAttempt.user_id == current_user.id)
+        .one()
+    )
 
     rows = (
         db.query(QuizAttempt)
+        .filter(QuizAttempt.user_id == current_user.id)
         .order_by(QuizAttempt.created_at.desc(), QuizAttempt.id.desc())
         .limit(100)
         .all()
@@ -147,9 +224,14 @@ def get_progress(db: Session = Depends(get_db)):
 
 
 @app.post("/api/feedback")
-def feedback(payload: FeedbackRequest, db: Session = Depends(get_db)):
+def feedback(
+    payload: FeedbackRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     db.add(
         Feedback(
+            user_id=current_user.id,
             topic=payload.topic,
             rating=payload.rating,
             preference=payload.preference,
@@ -160,12 +242,16 @@ def feedback(payload: FeedbackRequest, db: Session = Depends(get_db)):
 
 
 @app.get("/api/recommendations")
-def recommendations(db: Session = Depends(get_db)):
+def recommendations(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
     rows = (
         db.query(
             QuizAttempt.topic,
             func.avg(QuizAttempt.score * 100.0 / QuizAttempt.total).label("avg"),
         )
+        .filter(QuizAttempt.user_id == current_user.id)
         .group_by(QuizAttempt.topic)
         .all()
     )
