@@ -1,0 +1,41 @@
+[
+  {
+    "experiment_name": "learnml-base-mastery-classifier",
+    "run_name": "random-forest-v1",
+    "timestamp": "2026-12-08T04:07:02.815013+00:00",
+    "params": {
+      "algorithm": "RandomForestClassifier",
+      "n_estimators": 80,
+      "max_depth": 6,
+      "train_samples": 337,
+      "test_samples": 113
+    },
+    "metrics": {
+      "accuracy": 0.9646,
+      "precision_weighted": 0.9657,
+      "recall_weighted": 0.9646,
+      "f1_weighted": 0.9647,
+      "cv_accuracy_mean": 0.9667
+    },
+    "artifact_path": "C:\\Users\\shali\\Downloads\\AI_Powered_Personalized_ML_Learning_Platform\\ai-ml-learning-platform\\backend\\ml\\artifacts\\mastery_model.joblib",
+    "backend": "local_json"
+  },
+  {
+    "experiment_name": "learnml-difficulty-finetune-demo",
+    "run_name": "tfidf-sgd-finetune",
+    "timestamp": "2026-12-08T04:07:09.089541+00:00",
+    "params": {
+      "model": "SGDClassifier",
+      "epochs": 15,
+      "ngram_range": "(1, 2)"
+    },
+    "metrics": {
+      "base_accuracy": 0.3333,
+      "base_f1": 0.1905,
+      "finetuned_accuracy": 0.3333,
+      "finetuned_f1": 0.3
+    },
+    "artifact_path": null,
+    "backend": "local_json"
+  }
+]

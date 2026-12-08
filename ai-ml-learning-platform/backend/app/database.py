@@ -13,17 +13,23 @@ DEFAULT_DB_PATH = BACKEND_DIR / "learning_platform.db"
 DEFAULT_DATABASE_URL = f"sqlite:///{DEFAULT_DB_PATH.as_posix()}"
 
 URL = os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL).strip() or DEFAULT_DATABASE_URL
+if URL.startswith("postgres://"):
+    URL = URL.replace("postgres://", "postgresql://", 1)
 
-if not URL.startswith("sqlite"):
+IS_SQLITE = URL.startswith("sqlite")
+if not (IS_SQLITE or URL.startswith("postgresql://") or URL.startswith("postgresql+")):
     raise ValueError(
-        "Only SQLite databases are supported (DATABASE_URL must start with 'sqlite')."
+        "Unsupported DATABASE_URL. Use sqlite:///... or postgresql://..."
     )
 
-engine = create_engine(URL, connect_args={"check_same_thread": False})
+engine_kwargs = {"connect_args": {"check_same_thread": False}} if IS_SQLITE else {"pool_pre_ping": True}
+engine = create_engine(URL, **engine_kwargs)
 
 
 def enable_sqlite_foreign_keys(target_engine) -> None:
     """Ensure SQLite enforces foreign key constraints on every connection."""
+    if target_engine.dialect.name != "sqlite":
+        return
 
     @event.listens_for(target_engine, "connect")
     def _set_sqlite_pragma(dbapi_connection, _connection_record):

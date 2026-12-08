@@ -97,7 +97,19 @@ class TestAdaptiveQuizAndRag(unittest.TestCase):
                     "options": ["A", "B", "C", "D"],
                     "answer": 2,
                     "explanation": "C is right",
-                }
+                },
+                {
+                    "question": "Q2",
+                    "options": ["A", "B", "C", "D"],
+                    "answer": 1,
+                    "explanation": "B is right",
+                },
+                {
+                    "question": "Q3",
+                    "options": ["A", "B", "C", "D"],
+                    "answer": 0,
+                    "explanation": "A is right",
+                },
             ]
         }
         mock_client = MagicMock()
@@ -107,7 +119,7 @@ class TestAdaptiveQuizAndRag(unittest.TestCase):
         profile = {"topic_averages": {"Neural Networks": 45}}
         with patch("app.ai.client", return_value=mock_client):
             out = ai.quiz("Neural Networks", "intermediate", 3, learner_profile=profile)
-        self.assertEqual(len(out["questions"]), 1)
+        self.assertEqual(len(out["questions"]), 3)
         self.assertEqual(out["questions"][0]["answer"], 2)
         user_msg = mock_client.chat.completions.create.call_args.kwargs["messages"][1]["content"]
         self.assertIn("45%", user_msg)
@@ -137,11 +149,26 @@ class TestPersonalizationEndpoints(unittest.TestCase):
         Base.metadata.drop_all(bind=engine)
         Base.metadata.create_all(bind=engine)
         self.client = TestClient(app)
+        self.client.post(
+            "/api/auth/register",
+            json={
+                "full_name": "Personalization Learner",
+                "email": "pers@example.com",
+                "password": "StrongPassword123!",
+            },
+        )
+        login_res = self.client.post(
+            "/api/auth/login",
+            json={"email": "pers@example.com", "password": "StrongPassword123!"},
+        )
+        self.assertEqual(login_res.status_code, 200)
 
     def test_health_and_default_recommendations(self):
         with patch.dict(os.environ, {"GROQ_API_KEY": ""}, clear=False):
             h = self.client.get("/api/health").json()
-            self.assertEqual(h, {"status": "ok", "ai_configured": False, "rag_enabled": False})
+            self.assertEqual(h["status"], "ok")
+            self.assertFalse(h["ai_configured"])
+            self.assertFalse(h["rag_enabled"])
         r = self.client.get("/api/recommendations").json()
         self.assertEqual(
             r["recommendations"],
@@ -169,10 +196,9 @@ class TestPersonalizationEndpoints(unittest.TestCase):
         self.client.post("/api/feedback", json={"topic": "Neural Networks", "rating": 2, "preference": "text"})
 
         recs = self.client.get("/api/recommendations").json()["recommendations"]
-        self.assertEqual(len(recs), 3)
+        self.assertEqual(len(recs), 2)
         self.assertTrue(recs[0].startswith("Revise Linear Regression"))
-        self.assertIn("Neural Networks", recs[1])
-        self.assertTrue(recs[2].startswith("Explore next:"))
+        self.assertIn("Decision Trees", recs[1])
 
     def test_quiz_endpoint_returns_valid_questions(self):
         self.client.post("/api/progress", json={"topic": "Linear Regression", "score": 5, "total": 5, "preference": "text"})

@@ -182,7 +182,9 @@ def test_chat_with_mocked_groq_client_and_rag(client, monkeypatch):
         },
     )
     assert res.status_code == 200
-    assert res.json() == {"answer": "Groq tutor reply", "used_retrieval": True}
+    res_body = res.json()
+    assert res_body["answer"] == "Groq tutor reply"
+    assert res_body["used_retrieval"] is True
     assert captured["api_key"] == "fake-groq-key"
     assert captured["base_url"] == "https://api.groq.com/openai/v1"
     assert captured["create_kwargs"]["model"] == "llama-3.3-70b-versatile"
@@ -214,9 +216,11 @@ def test_quiz_demo_mocked_groq_and_validation(client, monkeypatch):
         json={"topic": "Decision Trees", "level": "beginner", "count": 4},
     )
     assert demo_res.status_code == 200
-    demo_qs = demo_res.json()["questions"]
+    demo_body = demo_res.json()
+    assert demo_body["quiz_id"]
+    demo_qs = demo_body["questions"]
     assert len(demo_qs) == 4
-    assert all(len(q["options"]) == 4 and q["answer"] in (0, 1, 2, 3) for q in demo_qs)
+    assert all(len(q["options"]) == 4 and "answer" not in q for q in demo_qs)
 
     class FakeCompletions:
         def create(self, **_kwargs):
@@ -237,12 +241,14 @@ def test_quiz_demo_mocked_groq_and_validation(client, monkeypatch):
         json={"topic": "Decision Trees", "level": "advanced", "count": 5},
     )
     assert groq_res.status_code == 200
-    questions = groq_res.json()["questions"]
+    groq_body = groq_res.json()
+    assert groq_body["quiz_id"]
+    questions = groq_body["questions"]
     assert len(questions) == 5
     for q in questions:
         assert q["question"].strip()
         assert len(q["options"]) == 4
-        assert q["answer"] in (0, 1, 2, 3)
+        assert "answer" not in q
         assert q["explanation"].strip()
 
     bad_count = client.post("/api/quiz", json={"topic": "Decision Trees", "count": 2})
@@ -307,7 +313,7 @@ def test_quiz_retries_for_missing_valid_and_unique_questions(client, monkeypatch
     assert len(questions) == 5
     assert len({q["question"] for q in questions}) == 5
     assert all(
-        q["question"] and len(q["options"]) == 4 and q["answer"] in (0, 1, 2, 3) and q["explanation"]
+        q["question"] and len(q["options"]) == 4 and "answer" not in q and q["explanation"]
         for q in questions
     )
 

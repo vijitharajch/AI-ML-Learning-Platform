@@ -163,3 +163,11 @@ def get_current_user(request: Request, db: Session = Depends(get_db)) -> User:
         )
 
     return user
+
+
+def get_optional_current_user(request: Request, db: Session = Depends(get_db)) -> Optional[User]:
+    """Return the authenticated user if a valid session exists, otherwise None."""
+    try:
+        return get_current_user(request, db)
+    except HTTPException:
+        return None

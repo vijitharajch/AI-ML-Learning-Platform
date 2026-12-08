@@ -7,6 +7,7 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     String,
+    Text,
 )
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -119,3 +120,18 @@ class Feedback(Base):
             f"<Feedback(id={self.id}, topic={self.topic!r}, "
             f"rating={self.rating})>"
         )
+class Quiz(Base):
+    __tablename__ = "quizzes"
+
+    id = Column(Integer, primary_key=True, index=True)
+    quiz_id = Column(String(64), unique=True, nullable=False, index=True)
+    user_id = Column(
+        Integer,
+        ForeignKey("users.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
+    )
+    topic = Column(String(120), nullable=False)
+    level = Column(String(20), nullable=False)
+    questions_json = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())

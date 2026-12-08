@@ -444,6 +444,9 @@ def chat_json(system_prompt, user_prompt, temperature=0.3):
     return extract_json_dict(result.choices[0].message.content)
 
 
+MAX_QUIZ_ATTEMPTS = 3
+
+
 def quiz(topic, level, count, learner_profile=None, context=""):
     lvl = normalize_level(level)
     c = client()
@@ -466,31 +469,60 @@ def quiz(topic, level, count, learner_profile=None, context=""):
                 )
 
     context_note = f" Course reference: {context[:600]}" if context else ""
-    prompt = (
-        f'Create {count} {lvl} multiple-choice questions about {topic}.{personalization_note}{context_note} '
-        'Return JSON only: {"questions":[{"question":"...","options":["A","B","C","D"],"answer":0,"explanation":"..."}]}. '
-        "Exactly four options; answer is integer index 0-3."
-    )
-    try:
-        raw = chat_json(
-            "Create accurate educational ML quizzes. Return strict JSON only.",
-            prompt,
-            temperature=0.3,
+    valid = []
+    seen_questions = set()
+
+    for _attempt in range(MAX_QUIZ_ATTEMPTS):
+        remaining = count - len(valid)
+        if remaining <= 0:
+            break
+        prompt = (
+            f'Create {remaining} {lvl} multiple-choice questions about {topic}.{personalization_note}{context_note} '
+            'Return JSON only: {"questions":[{"question":"...","options":["A","B","C","D"],"answer":0,"explanation":"..."}]}. '
+            "Exactly four options; answer is integer index 0-3; every question must have a non-empty explanation."
         )
+        try:
+            raw = chat_json(
+                "Create accurate educational ML quizzes. Return strict JSON only.",
+                prompt,
+                temperature=0.3,
+            )
+        except Exception:
+            if _attempt == MAX_QUIZ_ATTEMPTS - 1 and not valid:
+                return sample_quiz(topic, count, level=lvl)
+            continue
+
         if not raw:
-            return sample_quiz(topic, count, level=lvl)
-        valid = []
-        for q in raw.get("questions", [])[:count]:
-            if len(q.get("options", [])) == 4 and q.get("answer") in [0, 1, 2, 3]:
+            continue
+
+        for q in raw.get("questions", []):
+            q_text = str(q.get("question", "")).strip()
+            options = q.get("options", [])
+            answer = q.get("answer")
+            explanation = str(q.get("explanation", "")).strip()
+            if (
+                q_text
+                and q_text not in seen_questions
+                and isinstance(options, list)
+                and len(options) == 4
+                and not isinstance(answer, bool)
+                and answer in (0, 1, 2, 3)
+                and explanation
+            ):
+                seen_questions.add(q_text)
                 valid.append({
-                    "question": str(q["question"]),
-                    "options": [str(x) for x in q["options"]],
-                    "answer": q["answer"],
-                    "explanation": str(q.get("explanation", "")),
+                    "question": q_text,
+                    "options": [str(x) for x in options],
+                    "answer": answer,
+                    "explanation": explanation,
                 })
-        return {"questions": valid or sample_quiz(topic, count, level=lvl)["questions"]}
-    except Exception:
-        return sample_quiz(topic, count, level=lvl)
+                if len(valid) >= count:
+                    break
+
+    if len(valid) < count:
+        raise RuntimeError(f"Could not generate {count} valid unique quiz questions")
+
+    return {"questions": valid[:count]}
 
 
 TOPIC_MERMAID_FALLBACKS = {

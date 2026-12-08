@@ -1,3 +1,41 @@
-const BASE=import.meta.env.VITE_API_URL||'http://127.0.0.1:8000';
-async function req(path,opts={}){const r=await fetch(BASE+path,{headers:{'Content-Type':'application/json',...(opts.headers||{})},...opts});const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d.detail||'API request failed');return d}
-export const api={health:()=>req('/api/health'),chat:b=>req('/api/chat',{method:'POST',body:JSON.stringify(b)}),quiz:b=>req('/api/quiz',{method:'POST',body:JSON.stringify(b)}),progress:()=>req('/api/progress'),save:b=>req('/api/progress',{method:'POST',body:JSON.stringify(b)}),recommend:()=>req('/api/recommendations'),feedback:b=>req('/api/feedback',{method:'POST',body:JSON.stringify(b)})};
+const BASE = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
+
+async function req(path, opts = {}) {
+  const response = await fetch(BASE + path, {
+    credentials: 'include',
+    headers: {
+      'Content-Type': 'application/json',
+      ...(opts.headers || {}),
+    },
+    ...opts,
+  });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const detail = Array.isArray(data.detail)
+      ? data.detail.map((d) => d.msg || JSON.stringify(d)).join(', ')
+      : data.detail;
+    throw new Error(detail || `API request failed (${response.status})`);
+  }
+  return data;
+}
+
+export const api = {
+  health: () => req('/api/health'),
+  topics: () => req('/api/topics'),
+  register: (body) => req('/api/auth/register', { method: 'POST', body: JSON.stringify(body) }),
+  login: (body) => req('/api/auth/login', { method: 'POST', body: JSON.stringify(body) }),
+  me: () => req('/api/auth/me'),
+  logout: () => req('/api/auth/logout', { method: 'POST' }),
+  chat: (body) => req('/api/chat', { method: 'POST', body: JSON.stringify(body) }),
+  diagram: (body) => req('/api/diagram', { method: 'POST', body: JSON.stringify(body) }),
+  audioScript: (body) => req('/api/audio-script', { method: 'POST', body: JSON.stringify(body) }),
+  quiz: (body) => req('/api/quiz', { method: 'POST', body: JSON.stringify(body) }),
+  evaluateQuiz: (body) => req('/api/quiz/evaluate', { method: 'POST', body: JSON.stringify(body) }),
+  progress: () => req('/api/progress'),
+  save: (body) => req('/api/progress', { method: 'POST', body: JSON.stringify(body) }),
+  analysis: () => req('/api/analysis'),
+  recommend: () => req('/api/recommendations'),
+  feedback: (body) => req('/api/feedback', { method: 'POST', body: JSON.stringify(body) }),
+  mlMetrics: () => req('/api/ml/metrics'),
+  mlPredict: (body) => req('/api/ml/predict', { method: 'POST', body: JSON.stringify(body) }),
+};

@@ -98,3 +98,22 @@ def client(session_factory):
             yield test_client
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def auth_client(client):
+    """Return a TestClient authenticated with a registered user session."""
+    client.post(
+        "/api/auth/register",
+        json={
+            "full_name": "DB Test Learner",
+            "email": "dbtest@example.com",
+            "password": "StrongPassword123!",
+        },
+    )
+    res = client.post(
+        "/api/auth/login",
+        json={"email": "dbtest@example.com", "password": "StrongPassword123!"},
+    )
+    assert res.status_code == 200
+    return client

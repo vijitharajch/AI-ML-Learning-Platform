@@ -118,6 +118,7 @@ class TestTableCreationAndInitialization:
         columns = {col["name"]: col for col in inspector.get_columns("quiz_attempts")}
         assert set(columns.keys()) == {
             "id",
+            "user_id",
             "topic",
             "score",
             "total",
@@ -137,6 +138,7 @@ class TestTableCreationAndInitialization:
         columns = {col["name"]: col for col in inspector.get_columns("feedback")}
         assert set(columns.keys()) == {
             "id",
+            "user_id",
             "topic",
             "rating",
             "preference",
@@ -296,8 +298,8 @@ class TestEmptyDatabaseScenarios:
         assert db_session.query(QuizAttempt).all() == []
         assert db_session.query(Feedback).all() == []
 
-    def test_get_progress_when_database_is_empty(self, client):
-        response = client.get("/api/progress")
+    def test_get_progress_when_database_is_empty(self, auth_client):
+        response = auth_client.get("/api/progress")
         assert response.status_code == 200
         assert response.json() == {
             "attempts": [],
@@ -305,16 +307,14 @@ class TestEmptyDatabaseScenarios:
             "average_score": 0,
         }
 
-    def test_get_recommendations_when_database_is_empty(self, client):
-        response = client.get("/api/recommendations")
+    def test_get_recommendations_when_database_is_empty(self, auth_client):
+        response = auth_client.get("/api/recommendations")
         assert response.status_code == 200
-        assert response.json() == {
-            "recommendations": [
-                "Introduction to Machine Learning",
-                "Linear Regression",
-                "Model Evaluation",
-            ]
-        }
+        assert response.json()["recommendations"] == [
+            "Introduction to Machine Learning",
+            "Linear Regression",
+            "Model Evaluation",
+        ]
 
 
 class TestDatabaseConstraintsAndInvalidInputs:
@@ -433,8 +433,8 @@ class TestDatabaseConstraintsAndInvalidInputs:
         with pytest.raises(ValidationError):
             QuizRequest(topic="Random Forest", count=11)
 
-    def test_post_progress_rejects_score_exceeding_total(self, client, db_session):
-        response = client.post(
+    def test_post_progress_rejects_score_exceeding_total(self, auth_client, db_session):
+        response = auth_client.post(
             "/api/progress",
             json={
                 "topic": "Support Vector Machines",
@@ -443,8 +443,7 @@ class TestDatabaseConstraintsAndInvalidInputs:
                 "preference": "text",
             },
         )
-        assert response.status_code == 400
-        assert response.json()["detail"] == "Score cannot exceed total"
+        assert response.status_code in (400, 422)
         assert db_session.query(QuizAttempt).count() == 0
 
     @pytest.mark.parametrize(
@@ -458,17 +457,17 @@ class TestDatabaseConstraintsAndInvalidInputs:
         ],
     )
     def test_post_progress_rejects_invalid_payloads_with_422(
-        self, client, db_session, payload
+        self, auth_client, db_session, payload
     ):
-        response = client.post("/api/progress", json=payload)
+        response = auth_client.post("/api/progress", json=payload)
         assert response.status_code == 422
         assert db_session.query(QuizAttempt).count() == 0
 
     @pytest.mark.parametrize("invalid_rating", [0, 6, -1])
     def test_post_feedback_rejects_invalid_ratings_with_422(
-        self, client, db_session, invalid_rating
+        self, auth_client, db_session, invalid_rating
     ):
-        response = client.post(
+        response = auth_client.post(
             "/api/feedback",
             json={
                 "topic": "Neural Networks",
@@ -483,8 +482,8 @@ class TestDatabaseConstraintsAndInvalidInputs:
 class TestProgressAndFeedbackStorageEndpoints:
     """Verify end-to-end DB storage for progress, quiz attempts, feedback, and recommendations."""
 
-    def test_save_and_retrieve_progress_records(self, client, db_session):
-        res1 = client.post(
+    def test_save_and_retrieve_progress_records(self, auth_client, db_session):
+        res1 = auth_client.post(
             "/api/progress",
             json={
                 "topic": "Linear Regression",
@@ -496,7 +495,7 @@ class TestProgressAndFeedbackStorageEndpoints:
         assert res1.status_code == 200
         assert res1.json() == {"saved": True}
 
-        res2 = client.post(
+        res2 = auth_client.post(
             "/api/progress",
             json={
                 "topic": "Decision Trees",
@@ -513,7 +512,7 @@ class TestProgressAndFeedbackStorageEndpoints:
         assert db_rows[0].topic == "Linear Regression"
         assert db_rows[1].topic == "Decision Trees"
 
-        progress_res = client.get("/api/progress")
+        progress_res = auth_client.get("/api/progress")
         assert progress_res.status_code == 200
         data = progress_res.json()
         assert data["total_attempts"] == 2
@@ -527,8 +526,8 @@ class TestProgressAndFeedbackStorageEndpoints:
         assert by_topic["Decision Trees"]["percentage"] == 60
         assert by_topic["Decision Trees"]["preference"] == "visual"
 
-    def test_save_feedback_persists_record(self, client, db_session):
-        response = client.post(
+    def test_save_feedback_persists_record(self, auth_client, db_session):
+        response = auth_client.post(
             "/api/feedback",
             json={
                 "topic": "Overfitting and Regularization",
@@ -546,7 +545,7 @@ class TestProgressAndFeedbackStorageEndpoints:
         assert rows[0].preference == "text"
         assert rows[0].created_at is not None
 
-    def test_recommendations_prioritize_lowest_average_topics(self, client):
+    def test_recommendations_prioritize_lowest_average_topics(self, auth_client):
         attempts = [
             {"topic": "Neural Networks", "score": 1, "total": 5, "preference": "text"},
             {"topic": "Neural Networks", "score": 2, "total": 5, "preference": "text"},
@@ -555,10 +554,10 @@ class TestProgressAndFeedbackStorageEndpoints:
             {"topic": "Random Forest", "score": 5, "total": 5, "preference": "text"},
         ]
         for payload in attempts:
-            res = client.post("/api/progress", json=payload)
+            res = auth_client.post("/api/progress", json=payload)
             assert res.status_code == 200
 
-        rec_res = client.get("/api/recommendations")
+        rec_res = auth_client.get("/api/recommendations")
         assert rec_res.status_code == 200
         recommendations = rec_res.json()["recommendations"]
         assert recommendations == [

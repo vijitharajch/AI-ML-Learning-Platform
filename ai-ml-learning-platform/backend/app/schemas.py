@@ -53,6 +53,16 @@ class QuizRequest(BaseModel):
     count: int = Field(default=5, ge=3, le=10)
     adaptive: bool = False
 
+    @field_validator("topic")
+    @classmethod
+    def validate_topic(cls, value: str) -> str:
+        return _strip_non_empty(value, "topic")
+
+    @field_validator("level", mode="before")
+    @classmethod
+    def normalize_level(cls, value: str) -> str:
+        return _normalize_choice(value) if isinstance(value, str) else value
+
 
 class QuizEvaluateRequest(BaseModel):
     quiz_id: str = Field(min_length=1, max_length=128)
@@ -187,3 +197,10 @@ class AuthResponse(BaseModel):
 
 class LogoutResponse(BaseModel):
     logged_out: bool = True
+
+
+class MLPredictRequest(BaseModel):
+    avg_score: float = Field(ge=0.0, le=100.0)
+    attempts_count: int = Field(ge=0, le=1000)
+    study_hours: float = Field(ge=0.0, le=168.0)
+    quiz_accuracy: Optional[float] = Field(default=None, ge=0.0, le=1.0)

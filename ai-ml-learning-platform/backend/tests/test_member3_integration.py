@@ -30,6 +30,19 @@ class TestMember3IntegrationAndProfiles(unittest.TestCase):
         Base.metadata.drop_all(bind=engine)
         Base.metadata.create_all(bind=engine)
         self.client = TestClient(app)
+        self.client.post(
+            "/api/auth/register",
+            json={
+                "full_name": "Integration Learner",
+                "email": "integration@example.com",
+                "password": "StrongPassword123!",
+            },
+        )
+        login_res = self.client.post(
+            "/api/auth/login",
+            json={"email": "integration@example.com", "password": "StrongPassword123!"},
+        )
+        self.assertEqual(login_res.status_code, 200)
 
     def _seed_progress(self, records):
         for topic, score, total, pref in records:
