@@ -1,2 +1,25 @@
+# Environment secrets
+.env
+.env.*
+!.env.example
 
-ai-ml-learning-platform/backend.zip
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+
+# Frontend
+node_modules/
+dist/
+
+# Local databases
+*.db
+*.sqlite
+*.sqlite3
+
+# Archives
+*.zip
+
+# IDE
+.vscode/

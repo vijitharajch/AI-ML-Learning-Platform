@@ -1,16 +1,44 @@
-import { BookOpen, CheckCircle2, Circle, Compass, GraduationCap, Sparkles } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { BookOpen, CheckCircle2, Circle, Compass, GraduationCap, RefreshCw, Sparkles } from 'lucide-react';
+import { api } from '../api';
+import AiStatusBadge from './AiStatusBadge';
 
 export default function LearningRoadmap({
   topics,
   user,
+  level = 'beginner',
+  adaptive = true,
   analysis,
   recMeta,
   onStudyTopic,
   onQuizTopic,
   onOpenAuth,
 }) {
+  const [aiRoadmap, setAiRoadmap] = useState(null);
+  const [loading, setLoading] = useState(false);
+
+  const loadAiRoadmap = async () => {
+    setLoading(true);
+    try {
+      const res = await api.roadmap({ level, adaptive });
+      setAiRoadmap(res);
+    } catch {
+      setAiRoadmap(null);
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    loadAiRoadmap();
+  }, [user?.id, level, adaptive]);
+
   const classifications = analysis?.classifications || {};
   const recommendedTopic = recMeta?.recommended_topic || analysis?.next_recommended_topic || topics[0];
+  const orderedItems =
+    aiRoadmap?.sequence?.length
+      ? aiRoadmap.sequence
+      : topics.map((t) => ({ topic: t, priority: 'core', reason: '' }));
 
   const completedCount = topics.filter((t) => {
     const cls = classifications[t];
@@ -27,13 +55,22 @@ export default function LearningRoadmap({
             <small>ADAPTIVE LEARNING ROADMAP</small>
             <h3>Your Personalized ML Curriculum</h3>
           </div>
-          <span className="badge">
-            {completedCount}/{topics.length} Mastered · {practicedCount} Practised
-          </span>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <AiStatusBadge meta={aiRoadmap} />
+            <span className="badge">
+              {completedCount}/{topics.length} Mastered · {practicedCount} Practised
+            </span>
+            <button type="button" className="secondary" onClick={loadAiRoadmap} disabled={loading}>
+              <RefreshCw size={13} /> {loading ? 'Personalizing…' : 'Refresh AI Path'}
+            </button>
+          </div>
         </div>
         <div className="track" style={{ height: 8, margin: '10px 0' }}>
           <i style={{ width: `${pctComplete}%` }} />
         </div>
+        {aiRoadmap?.summary && (
+          <p style={{ marginBottom: 6 }}>{aiRoadmap.summary}</p>
+        )}
         <p className="muted">
           {user
             ? recMeta?.reason ||
@@ -48,10 +85,11 @@ export default function LearningRoadmap({
       </div>
 
       <div className="roadmap-list">
-        {topics.map((topicName, idx) => {
+        {orderedItems.map((item, idx) => {
+          const topicName = item.topic;
           const info = classifications[topicName];
           const isCompleted = Boolean(info && info.score >= 80);
-          const isCurrent = topicName === recommendedTopic;
+          const isCurrent = topicName === recommendedTopic || item.priority === 'focus';
           const status = isCompleted ? 'Completed' : isCurrent ? 'Current Focus' : info ? 'In Progress' : 'Upcoming';
 
           return (
@@ -93,10 +131,10 @@ export default function LearningRoadmap({
                   </button>
                 </div>
               </div>
-              {isCurrent && (
+              {(item.reason || isCurrent) && (
                 <p className="muted" style={{ marginTop: 8, marginBottom: 0 }}>
-                  <Sparkles size={12} style={{ display: 'inline', verticalAlign: 'middle' }} /> Recommended next
-                  based on your quiz history and curriculum progression.
+                  <Sparkles size={12} style={{ display: 'inline', verticalAlign: 'middle' }} />{' '}
+                  {item.reason || 'Recommended next based on your quiz history and curriculum progression.'}
                 </p>
               )}
             </div>

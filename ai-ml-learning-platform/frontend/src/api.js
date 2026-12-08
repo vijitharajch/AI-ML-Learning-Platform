@@ -1,4 +1,4 @@
-const BASE = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000').replace(/\/+$/, '');
+const BASE = (import.meta.env.VITE_API_URL || 'http://localhost:8000').replace(/\/+$/, '');
 
 async function req(path, opts = {}) {
   const response = await fetch(BASE + path, {
@@ -27,10 +27,13 @@ export const api = {
   me: () => req('/api/auth/me'),
   logout: () => req('/api/auth/logout', { method: 'POST' }),
   chat: (body) => req('/api/chat', { method: 'POST', body: JSON.stringify(body) }),
+  code: (body) => req('/api/code', { method: 'POST', body: JSON.stringify(body) }),
   diagram: (body) => req('/api/diagram', { method: 'POST', body: JSON.stringify(body) }),
   audioScript: (body) => req('/api/audio-script', { method: 'POST', body: JSON.stringify(body) }),
   quiz: (body) => req('/api/quiz', { method: 'POST', body: JSON.stringify(body) }),
   evaluateQuiz: (body) => req('/api/quiz/evaluate', { method: 'POST', body: JSON.stringify(body) }),
+  learningStyleAnalyze: (body) => req('/api/learning-style/analyze', { method: 'POST', body: JSON.stringify(body) }),
+  roadmap: (body) => req('/api/roadmap', { method: 'POST', body: JSON.stringify(body) }),
   progress: () => req('/api/progress'),
   save: (body) => req('/api/progress', { method: 'POST', body: JSON.stringify(body) }),
   analysis: () => req('/api/analysis'),

@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { BookOpen, CheckCircle2, Code2, Compass, Network, Sparkles, Volume2 } from 'lucide-react';
+import { api } from '../api';
+import AiStatusBadge from './AiStatusBadge';
 
 const QUESTIONS = [
   {
@@ -92,8 +94,26 @@ export default function LearningStyleOnboarding({
 
     setSaving(true);
     try {
-      await onApplyProfile(profile);
-      setResult(profile);
+      let aiAnalysis = null;
+      try {
+        aiAnalysis = await api.learningStyleAnalyze({
+          primary_mode: primaryMode,
+          secondary_mode: secondaryMode,
+          detected_level: detectedLevel,
+          scores,
+          save_preference: false,
+        });
+      } catch {
+        aiAnalysis = null;
+      }
+      const enrichedProfile = {
+        ...profile,
+        aiSummary: aiAnalysis?.summary || null,
+        aiRecommendations: aiAnalysis?.recommendations || [],
+        aiMeta: aiAnalysis || null,
+      };
+      await onApplyProfile(enrichedProfile);
+      setResult(enrichedProfile);
     } finally {
       setSaving(false);
     }
@@ -182,6 +202,22 @@ export default function LearningStyleOnboarding({
             Your AI Tutor and Topic Studio now default to <b>{result.primaryMode}</b> at{' '}
             <b>{result.detectedLevel}</b> level.
           </p>
+          {result.aiSummary && (
+            <div className="bubble" style={{ marginTop: 12 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginBottom: 6 }}>
+                <b>Personalized Learning Analysis</b>
+                <AiStatusBadge meta={result.aiMeta} />
+              </div>
+              <p className="muted" style={{ marginTop: 0 }}>{result.aiSummary}</p>
+              {Array.isArray(result.aiRecommendations) && result.aiRecommendations.length > 0 && (
+                <ul style={{ margin: '8px 0 0 18px' }}>
+                  {result.aiRecommendations.map((rec, rIdx) => (
+                    <li key={rIdx}>{rec}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

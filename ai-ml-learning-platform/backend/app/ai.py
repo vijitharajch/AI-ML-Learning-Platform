@@ -1,46 +1,46 @@
-import os
 import json
 import logging
+import os
 import re
-# pyrefly: ignore[missing-import]
+from typing import Any
+
 from openai import OpenAI
 
 logger = logging.getLogger("learnml.ai")
 
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
-DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+DEFAULT_OPENAI_MODEL = "gpt-4.1-mini"
+MAX_QUIZ_ATTEMPTS = 3
 
 LEVEL_GUIDANCE = {
     "beginner": (
-        "Use everyday analogies, intuitive explanations first, and minimal jargon. "
-        "Define any technical term you introduce and keep Python examples short and heavily commented."
+        "Use everyday analogies, intuitive explanations, minimal jargon, and short, "
+        "heavily commented Python examples. Define technical terms."
     ),
     "intermediate": (
-        "Balance intuition with core mathematical formulas, practical workflows, and trade-offs. "
-        "Provide clean scikit-learn or NumPy examples with brief commentary on assumptions."
+        "Balance intuition with mathematical formulas, practical workflows, and trade-offs. "
+        "Use clean scikit-learn or NumPy examples."
     ),
     "advanced": (
-        "Focus on formal mathematical derivations, optimization behavior, bias-variance/generalization trade-offs, "
-        "computational complexity, and production edge cases."
+        "Focus on mathematical derivations, optimization behavior, bias-variance and "
+        "generalization trade-offs, computational complexity, and production edge cases."
     ),
 }
 
 PREFERENCE_GUIDANCE = {
-    "text": (
-        "Prioritize clear markdown headings, structured explanations, real-world examples, "
-        "and a concise key-takeaways summary."
-    ),
+    "text": "Use clear Markdown headings, structured explanations, examples, and key takeaways.",
     "code": (
-        "Lead with a complete, runnable Python implementation with clear inline comments, "
-        "followed by a concise step-by-step walkthrough of inputs, outputs, and common pitfalls."
+        "Lead with a complete runnable Python implementation with inline comments, then "
+        "explain inputs, outputs, and common pitfalls. Never claim code was executed."
     ),
     "visual": (
-        "Include a concise Mermaid diagram inside a ```mermaid fenced code block (using flowchart TD or graph TD) "
-        "to illustrate the concept or workflow, followed by a clear visual breakdown."
+        "Include a concise Mermaid diagram in a ```mermaid fenced code block "
+        "using flowchart TD or graph TD, followed by a visual explanation."
     ),
     "audio": (
-        "Write in a natural, conversational spoken style suitable for text-to-speech playback: "
-        "use short clear sentences, smooth transitions, and avoid dense ASCII tables or heavy symbol notation."
+        "Use natural conversational language suitable for text-to-speech: short sentences, "
+        "smooth transitions, and no dense tables."
     ),
 }
 
@@ -50,7 +50,7 @@ TOPIC_SAMPLE_QUESTIONS = {
             "question": "Which statement best describes supervised learning?",
             "options": [
                 "Learning a mapping from input features to known target labels",
-                "Grouping unlabeled records without any target variable",
+                "Grouping unlabeled records without a target variable",
                 "Hardcoding every decision rule manually",
                 "Deleting validation data before training",
             ],
@@ -58,389 +58,542 @@ TOPIC_SAMPLE_QUESTIONS = {
             "explanation": "Supervised learning trains on labeled examples where inputs are paired with target outputs.",
         },
         {
-            "question": "Why is a dataset split into training, validation, and test sets?",
+            "question": "Why split a dataset into training, validation, and test sets?",
             "options": [
-                "To tune choices on validation data and measure final generalization on unseen test data",
-                "To increase the size of the training set threefold",
-                "To guarantee zero prediction error in production",
-                "To eliminate the need for data cleaning",
+                "To tune choices on validation data and measure generalization on unseen test data",
+                "To increase training data threefold",
+                "To guarantee zero prediction error",
+                "To eliminate data cleaning",
             ],
             "answer": 0,
-            "explanation": "Separating tuning (validation) from final evaluation (test) prevents optimistic bias.",
+            "explanation": "Separate datasets help prevent optimistic evaluation bias.",
         },
     ],
     "linear regression": [
         {
-            "question": "What does Ordinary Least Squares linear regression minimize during training?",
+            "question": "What does Ordinary Least Squares minimize?",
             "options": [
-                "The sum of squared residuals between predicted and actual values",
-                "The number of decision tree splits",
-                "The cosine distance between cluster centroids",
-                "The count of support vectors",
+                "The sum of squared residuals",
+                "The number of tree splits",
+                "The cosine distance between clusters",
+                "The number of support vectors",
             ],
             "answer": 0,
-            "explanation": "Linear regression fits coefficients by minimizing squared prediction errors (residuals).",
+            "explanation": "OLS minimizes squared differences between predicted and actual values.",
         },
         {
-            "question": "Which metric is commonly used to evaluate a regression model?",
-            "options": ["RMSE (Root Mean Squared Error)", "Confusion matrix", "ROC-AUC", "Gini impurity"],
+            "question": "Which metric is commonly used for regression?",
+            "options": ["RMSE", "Confusion matrix", "ROC-AUC", "Gini impurity"],
             "answer": 0,
-            "explanation": "RMSE measures average prediction error magnitude in the same units as the continuous target.",
+            "explanation": "RMSE measures prediction error in the target's units.",
         },
     ],
     "logistic regression": [
         {
             "question": "What is the role of the sigmoid function in binary logistic regression?",
             "options": [
-                "It maps a linear score to a predicted probability between 0 and 1",
-                "It partitions unlabeled data into k clusters",
-                "It prunes deep branches from a tree",
-                "It standardizes input features to unit variance",
+                "Maps a linear score to a probability between 0 and 1",
+                "Groups unlabeled data into clusters",
+                "Prunes decision trees",
+                "Standardizes features",
             ],
             "answer": 0,
-            "explanation": "The logistic sigmoid squashes any real-valued linear combination into (0, 1).",
+            "explanation": "The sigmoid function converts a real-valued score into a probability.",
         },
         {
-            "question": "When classes are heavily imbalanced in classification, why is accuracy alone misleading?",
+            "question": "Why can accuracy be misleading for imbalanced classification?",
             "options": [
-                "Predicting only the majority class can still yield high accuracy while missing minority cases",
+                "Predicting only the majority class can produce high accuracy",
                 "Accuracy cannot be computed for binary targets",
                 "Accuracy requires unlabeled data",
                 "Accuracy ignores true negatives",
             ],
             "answer": 0,
-            "explanation": "Precision, recall, F1-score, and ROC-AUC better reflect minority-class performance.",
+            "explanation": "Precision, recall, and F1-score can better reveal minority-class performance.",
         },
     ],
     "decision trees": [
         {
-            "question": "What do Gini impurity and entropy measure when building a classification tree?",
+            "question": "What do Gini impurity and entropy measure?",
             "options": [
                 "How mixed the class labels are within a node",
-                "The learning rate of gradient descent",
-                "The Euclidean distance to the nearest neighbor",
-                "The number of hidden neural layers",
+                "The learning rate",
+                "Distance to the nearest neighbor",
+                "The number of neural network layers",
             ],
             "answer": 0,
-            "explanation": "Splits are chosen to maximize purity (reduce Gini impurity or entropy) in child nodes.",
+            "explanation": "They measure class impurity when choosing classification tree splits.",
         },
         {
-            "question": "Which hyperparameter directly helps prevent a decision tree from overfitting?",
-            "options": ["Limiting max_depth", "Removing the validation set", "Increasing polynomial degree", "Disabling pruning"],
+            "question": "Which hyperparameter helps prevent decision tree overfitting?",
+            "options": [
+                "Limiting max_depth",
+                "Removing validation data",
+                "Increasing polynomial degree",
+                "Disabling pruning",
+            ],
             "answer": 0,
-            "explanation": "Restricting tree depth or requiring minimum samples per leaf limits memorization of noise.",
+            "explanation": "Limiting tree depth reduces the risk of memorizing training noise.",
         },
     ],
     "random forest": [
         {
-            "question": "How does a Random Forest reduce variance compared with a single deep decision tree?",
+            "question": "How does Random Forest reduce variance?",
             "options": [
                 "By averaging predictions across trees trained on bootstrap samples and random feature subsets",
-                "By training one very deep tree on all features without sampling",
-                "By replacing all categorical features with zeros",
-                "By removing non-linear splits",
+                "By training one deep tree",
+                "By replacing categorical features with zeros",
+                "By removing nonlinear splits",
             ],
             "answer": 0,
-            "explanation": "Bagging plus random feature selection decorrelates trees so their errors average out.",
-        },
+            "explanation": "Combining less-correlated trees reduces prediction variance.",
+        }
     ],
     "k-nearest neighbors": [
         {
-            "question": "Why is feature scaling especially important for K-Nearest Neighbors (KNN)?",
+            "question": "Why is feature scaling important for KNN?",
             "options": [
-                "Features with larger numeric ranges can dominate distance calculations",
-                "KNN uses gradient backpropagation that diverges without scaling",
-                "Scaling turns KNN into a clustering algorithm",
-                "KNN cannot accept numeric inputs without one-hot encoding",
+                "Large numeric ranges can dominate distance calculations",
+                "KNN uses backpropagation",
+                "Scaling converts KNN into clustering",
+                "KNN cannot accept numeric inputs",
             ],
             "answer": 0,
-            "explanation": "Distance metrics like Euclidean distance are heavily skewed by unscaled large-magnitude features.",
-        },
+            "explanation": "Distance calculations are affected by differences in feature scales.",
+        }
     ],
     "support vector machines": [
         {
-            "question": "What does a linear Support Vector Machine optimize when separating classes?",
+            "question": "What does a linear SVM optimize?",
             "options": [
-                "Maximizing the margin between the decision boundary and the closest support vectors",
-                "Minimizing the number of clusters in unlabeled data",
-                "Maximizing tree depth for every training point",
-                "Minimizing the number of features to exactly one",
+                "Maximizing the margin between the decision boundary and closest support vectors",
+                "Minimizing the number of clusters",
+                "Maximizing tree depth",
+                "Reducing features to exactly one",
             ],
             "answer": 0,
-            "explanation": "SVMs seek a maximum-margin hyperplane governed by the boundary support vectors.",
-        },
+            "explanation": "SVM finds a maximum-margin separating hyperplane.",
+        }
     ],
     "k-means clustering": [
         {
-            "question": "What happens in each iteration of K-Means clustering?",
+            "question": "What happens in each K-Means iteration?",
             "options": [
-                "Points are assigned to the nearest centroid, then centroids are updated to the mean of assigned points",
-                "Labels are predicted using a sigmoid probability threshold",
-                "Decision trees vote on the majority class",
-                "Weights are updated using labeled cross-entropy loss",
+                "Assign points to nearest centroids and update centroids using cluster means",
+                "Predict labels using sigmoid",
+                "Vote using decision trees",
+                "Update weights using cross-entropy",
             ],
             "answer": 0,
-            "explanation": "K-Means alternates assignment to nearest centroids and centroid recomputation until convergence.",
-        },
+            "explanation": "K-Means alternates assignment and centroid recomputation.",
+        }
     ],
     "neural networks": [
         {
-            "question": "Why do neural networks use nonlinear activation functions between layers?",
+            "question": "Why do neural networks use nonlinear activation functions?",
             "options": [
-                "Without nonlinearity, stacked linear layers collapse into a single linear transformation",
-                "Activations remove the need for training data",
-                "Activations convert supervised tasks into unsupervised clustering",
-                "Activations guarantee global convexity of the loss surface",
+                "Without nonlinearities, stacked linear layers collapse into one linear transformation",
+                "Activations remove the need for data",
+                "Activations convert supervised tasks into clustering",
+                "Activations guarantee convexity",
             ],
             "answer": 0,
-            "explanation": "Nonlinearities such as ReLU allow multi-layer networks to represent complex nonlinear functions.",
-        },
+            "explanation": "Nonlinear activations allow networks to learn complex functions.",
+        }
     ],
     "model evaluation": [
         {
             "question": "What causes data leakage during preprocessing?",
             "options": [
-                "Fitting scalers or encoders on the entire dataset before splitting into train and test sets",
-                "Saving model weights after training finishes",
-                "Using cross-validation on the training fold only",
-                "Evaluating accuracy on a held-out test set",
+                "Fitting scalers or encoders on the entire dataset before splitting",
+                "Saving model weights",
+                "Using cross-validation on training folds",
+                "Evaluating on held-out test data",
             ],
             "answer": 0,
-            "explanation": "Information from validation/test samples leaks into training when statistics are fit on all data.",
-        },
+            "explanation": "Test information leaks into training when preprocessing is fitted on all data.",
+        }
     ],
     "overfitting and regularization": [
         {
             "question": "What is the primary goal of L1 or L2 regularization?",
             "options": [
-                "To penalize overly large model weights and reduce overfitting",
-                "To force training error to exactly zero",
-                "To increase model variance on noisy features",
-                "To skip cross-validation",
+                "Penalize large model weights and reduce overfitting",
+                "Force training error to zero",
+                "Increase variance",
+                "Skip cross-validation",
             ],
             "answer": 0,
-            "explanation": "Regularization constrains parameter magnitude/complexity so models generalize better to unseen data.",
-        },
+            "explanation": "Regularization limits model complexity to improve generalization.",
+        }
     ],
 }
 
+TOPIC_MERMAID_FALLBACKS = {
+    "linear regression": {
+        "beginner": """flowchart TD
+    A[Input Features X] --> B[Multiply by Weights and Add Bias]
+    B --> C[Predicted Value]
+    C --> D[Compare with Actual Target]
+    D --> E[Calculate Squared Error]
+    E --> F[Adjust Weights to Reduce Error]""",
+        "intermediate": """flowchart TD
+    A[Training Features] --> B[Linear Hypothesis]
+    B --> C[Compute Residuals]
+    C --> D[Minimize Mean Squared Error]
+    D --> E[Fit Model Parameters]
+    E --> F[Evaluate RMSE and R-squared]""",
+        "advanced": """flowchart TD
+    A[Design Matrix] --> B[Check Collinearity and Conditioning]
+    B --> C[Linear Predictor]
+    C --> D[Objective with Optional L1 or L2 Penalty]
+    D --> E[Fit with QR SVD or Gradient Descent]
+    E --> F[Residual Diagnostics]
+    F --> G[Held-Out Generalization Check]""",
+    },
+    "decision trees": {
+        "beginner": """flowchart TD
+    A[Training Examples] --> B[Choose Best Feature Split]
+    B --> C{Condition True?}
+    C -->|Yes| D[Left Child]
+    C -->|No| E[Right Child]
+    D --> F[Repeat Until Leaf]
+    E --> F
+    F --> G[Make Prediction]""",
+        "intermediate": """flowchart TD
+    A[Node Dataset] --> B[Evaluate Feature Thresholds]
+    B --> C[Compute Gini or Entropy Reduction]
+    C --> D{Stopping Criteria Met?}
+    D -->|Yes| E[Create Leaf]
+    D -->|No| F[Split into Children]
+    F --> A
+    E --> G[Validate and Prune]""",
+        "advanced": """flowchart TD
+    A[Current Partition] --> B[Search Feature and Threshold]
+    B --> C[Compute Weighted Child Impurity]
+    C --> D{Gain and Constraints Satisfied?}
+    D -->|No| E[Terminal Leaf]
+    D -->|Yes| F[Recurse on Partitions]
+    F --> G[Cost Complexity Pruning]
+    G --> H[Cross Validation Selection]""",
+    },
+    "neural networks": {
+        "beginner": """flowchart TD
+    A[Input Features] --> B[Hidden Layer Weighted Sum]
+    B --> C[Activation Function]
+    C --> D[Output Prediction]
+    D --> E[Calculate Loss]
+    E --> F[Backpropagation Updates Weights]
+    F --> B""",
+        "intermediate": """flowchart TD
+    A[Mini Batch Inputs] --> B[Forward Pass]
+    B --> C[Nonlinear Activation]
+    C --> D[Output and Loss]
+    D --> E[Backpropagation Gradients]
+    E --> F[Optimizer Update]
+    F --> G{Validation Improving?}
+    G -->|Yes| A
+    G -->|No| H[Early Stopping or Regularization]""",
+        "advanced": """flowchart TD
+    A[Normalized Mini Batch] --> B[Affine Transform]
+    B --> C[Activation and Dropout]
+    C --> D[Task Loss and Weight Decay]
+    D --> E[Reverse Mode Autodiff]
+    E --> F[Gradient Clipping and Optimizer]
+    F --> G[Monitor Generalization and Gradients]""",
+    },
+    "k-means": {
+        "beginner": """flowchart TD
+    A[Unlabeled Data] --> B[Choose Number of Clusters]
+    B --> C[Initialize Centroids]
+    C --> D[Assign Points to Nearest Centroid]
+    D --> E[Update Centroids]
+    E --> F{Centroids Still Moving?}
+    F -->|Yes| D
+    F -->|No| G[Final Clusters]""",
+        "intermediate": """flowchart TD
+    A[Scale Features] --> B[Initialize Centroids]
+    B --> C[Assign Points by Distance]
+    C --> D[Recompute Centroid Means]
+    D --> E{Converged?}
+    E -->|No| C
+    E -->|Yes| F[Evaluate Clustering Quality]""",
+        "advanced": """flowchart TD
+    A[Scaled Feature Matrix] --> B[Probabilistic Seeding]
+    B --> C[Assign to Nearest Centroid]
+    C --> D[Update Cluster Means]
+    D --> E{Objective Change Above Tolerance?}
+    E -->|Yes| C
+    E -->|No| F[Compare Restarts and Cluster Scores]""",
+    },
+    "random forest": {
+        "beginner": """flowchart TD
+    A[Training Dataset] --> B[Create Bootstrap Samples]
+    B --> C[Train Tree One]
+    B --> D[Train Tree Two]
+    B --> E[Train More Trees]
+    C --> F[Combine Predictions]
+    D --> F
+    E --> F
+    F --> G[Final Prediction]""",
+        "intermediate": """flowchart TD
+    A[Training Data] --> B[Bootstrap Resampling]
+    B --> C[Grow Trees with Random Feature Subsets]
+    C --> D[Aggregate Votes or Means]
+    D --> E[Estimate Out of Bag Error]
+    E --> F[Evaluate Generalization]""",
+        "advanced": """flowchart TD
+    A[Dataset] --> B[Draw Bootstrap Samples]
+    B --> C[Sample Features at Each Split]
+    C --> D[Optimize Node Impurity]
+    D --> E[Aggregate Trees]
+    E --> F[Inspect OOB Error and Feature Importance]""",
+    },
+    "logistic regression": {
+        "beginner": """flowchart TD
+    A[Input Features] --> B[Compute Weighted Sum]
+    B --> C[Apply Sigmoid]
+    C --> D[Probability Between Zero and One]
+    D --> E{Above Threshold?}
+    E -->|Yes| F[Predict Class One]
+    E -->|No| G[Predict Class Zero]"""
+    },
+    "k-nearest neighbors": {
+        "beginner": """flowchart TD
+    A[Scale Numeric Features] --> B[Receive Query Point]
+    B --> C[Compute Distances]
+    C --> D[Select K Nearest Neighbors]
+    D --> E[Majority Vote or Mean]"""
+    },
+    "support vector machines": {
+        "beginner": """flowchart TD
+    A[Labeled Training Points] --> B[Optional Kernel Mapping]
+    B --> C[Find Maximum Margin Hyperplane]
+    C --> D[Identify Support Vectors]
+    D --> E[Classify New Points]"""
+    },
+    "model evaluation": {
+        "beginner": """flowchart TD
+    A[Full Dataset] --> B[Split Train Validation and Test]
+    B --> C[Fit Preprocessing on Train Only]
+    C --> D[Train and Tune]
+    D --> E[Evaluate on Untouched Test Set]"""
+    },
+    "overfitting and regularization": {
+        "beginner": """flowchart TD
+    A[Compare Training and Validation Error] --> B{Large Gap?}
+    B -->|Yes| C[Apply Regularization or Simplify]
+    B -->|No| D[Model Generalizes Well]
+    C --> E[Reevaluate on Validation Data]"""
+    },
+}
 
-def _clean_env(name, default=""):
-    raw = os.getenv(name, default)
-    if not isinstance(raw, str):
+def _clean_env(name: str, default: str = "") -> str:
+    value = os.getenv(name, default)
+    if not isinstance(value, str):
         return default
-    return raw.strip().strip('"').strip("'").strip()
+    return value.strip().strip('"').strip("'").strip()
 
+def _sanitize_error_text(exc: Exception) -> str:
+    message = f"{type(exc).__name__}: {exc}"
+    message = re.sub(r"\b(?:gsk_|sk-)[A-Za-z0-9_-]{8,}\b", "[REDACTED_KEY]", message)
+    return message[:240]
 
-def _sanitize_error_text(exc):
-    text = f"{type(exc).__name__}: {exc}"
-    text = re.sub(r"\b(?:gsk_|sk-)[A-Za-z0-9_-]{8,}\b", "[REDACTED_KEY]", text)
-    return text[:240]
+def _groq_base_url() -> str:
+    value = (_clean_env("GROQ_BASE_URL") or GROQ_BASE_URL).rstrip("/")
+    if value.endswith("/chat/completions"):
+        value = value[:-len("/chat/completions")]
+    return value or GROQ_BASE_URL
 
-
-def _groq_base_url():
-    raw = _clean_env("GROQ_BASE_URL") or GROQ_BASE_URL
-    raw = raw.rstrip("/")
-    if raw.endswith("/chat/completions"):
-        raw = raw[: -len("/chat/completions")]
-    return raw or GROQ_BASE_URL
-
-
-def ai_provider():
+def ai_provider() -> str:
+    # Groq is preferred when both keys are configured.
     if _clean_env("GROQ_API_KEY"):
         return "groq"
     if _clean_env("OPENAI_API_KEY"):
         return "openai"
     return "demo"
 
-
-def is_ai_configured():
+def is_ai_configured() -> bool:
     return ai_provider() != "demo"
 
-
-def _model_name():
-    if ai_provider() == "openai":
-        return _clean_env("OPENAI_MODEL") or "gpt-4.1-mini"
-    return _clean_env("GROQ_MODEL") or DEFAULT_GROQ_MODEL
-
-
-def model_name():
-    return _model_name()
-
+def model_name() -> str:
+    provider = ai_provider()
+    if provider == "groq":
+        return _clean_env("GROQ_MODEL") or DEFAULT_GROQ_MODEL
+    if provider == "openai":
+        return _clean_env("OPENAI_MODEL") or DEFAULT_OPENAI_MODEL
+    return "demo"
 
 def client():
     provider = ai_provider()
-
-    if provider == "groq":
-        key = _clean_env("GROQ_API_KEY")
-        base_url = _groq_base_url()
-        try:
-            return OpenAI(api_key=key, base_url=base_url)
-        except Exception as exc:
-            logger.warning(
-                "Failed to initialize Groq OpenAI client: base_url=%s error=%s",
-                base_url,
-                _sanitize_error_text(exc),
+    try:
+        if provider == "groq":
+            return OpenAI(
+                api_key=_clean_env("GROQ_API_KEY"),
+                base_url=_groq_base_url(),
+                timeout=45.0,
+                max_retries=1,
             )
-            return None
-
-    if provider == "openai":
-        key = _clean_env("OPENAI_API_KEY")
-        try:
-            return OpenAI(api_key=key)
-        except Exception as exc:
-            logger.warning(
-                "Failed to initialize OpenAI client: error=%s",
-                _sanitize_error_text(exc),
+        if provider == "openai":
+            return OpenAI(
+                api_key=_clean_env("OPENAI_API_KEY"),
+                timeout=45.0,
+                max_retries=1,
             )
-            return None
-
+    except Exception as exc:
+        logger.warning(
+            "%s client initialization failed: %s",
+            provider.upper(),
+            _sanitize_error_text(exc),
+        )
     return None
 
-
-def normalize_level(level, default="beginner"):
-    lvl = (level or default).strip().lower()
-    return lvl if lvl in LEVEL_GUIDANCE else default
-
+def normalize_level(level, default: str = "beginner") -> str:
+    if not isinstance(level, str):
+        return default
+    value = level.strip().lower()
+    return value if value in LEVEL_GUIDANCE else default
 
 def _lookup_topic_score(topic_averages, topic):
-    if not isinstance(topic_averages, dict) or not topic:
+    if not isinstance(topic_averages, dict) or not isinstance(topic, str):
         return None
-    if topic in topic_averages:
-        return topic_averages[topic]
     target = topic.strip().lower()
     for key, value in topic_averages.items():
         if str(key).strip().lower() == target:
-            return value
+            try:
+                return float(value)
+            except (TypeError, ValueError):
+                return None
     return None
 
-
-def _format_learner_profile(learner_profile):
+def _format_learner_profile(learner_profile) -> str:
     if not isinstance(learner_profile, dict):
         return ""
     parts = []
-    weak = learner_profile.get("weak_topics") or []
-    strong = learner_profile.get("strong_topics") or []
+    average = learner_profile.get("overall_average")
+    if average is not None:
+        try:
+            parts.append(f"Overall quiz average: {float(average):.1f}%.")
+        except (TypeError, ValueError):
+            pass
+    for key, label in (
+        ("weak_topics", "Topics needing reinforcement"),
+        ("strong_topics", "Stronger topics"),
+        ("low_rated_topics", "Topics with lower learner satisfaction"),
+    ):
+        values = learner_profile.get(key)
+        if isinstance(values, list):
+            cleaned = [x.strip() for x in values[:3] if isinstance(x, str) and x.strip()]
+            if cleaned:
+                parts.append(f"{label}: {', '.join(cleaned)}.")
     preferred = learner_profile.get("preferred_format")
-    low_rated = learner_profile.get("low_rated_topics") or []
-    avg = learner_profile.get("overall_average")
-    if avg is not None:
-        parts.append(f"Overall quiz average: {avg}%.")
-    if weak:
-        parts.append("Topics needing reinforcement (<60%): " + ", ".join(weak[:3]) + ".")
-    if strong:
-        parts.append("Stronger topics (>=80%): " + ", ".join(strong[:3]) + ".")
-    if low_rated:
-        parts.append("Topics with lower learner satisfaction ratings: " + ", ".join(low_rated[:3]) + ".")
-    if preferred:
-        parts.append(f"Highest-rated learning format from feedback: {preferred}.")
+    if isinstance(preferred, str) and preferred.strip():
+        parts.append(f"Preferred learning format: {preferred.strip()}.")
     return " ".join(parts)
 
-
-def _demo_tutor(message, level, preference, context="", learner_profile=None):
-    pref = (preference or "text").lower()
-    lvl = normalize_level(level)
-    level_note = {
+def _demo_tutor(message, level, preference, context="", learner_profile=None) -> str:
+    level = normalize_level(level)
+    preference = preference if preference in PREFERENCE_GUIDANCE else "text"
+    notes = {
         "beginner": "Focus on core intuition, everyday analogies, and simple terminology.",
-        "intermediate": "Connect intuition to key formulas, scikit-learn workflows, and trade-offs.",
-        "advanced": "Examine formal mathematical assumptions, optimization behavior, and failure modes.",
-    }[lvl]
+        "intermediate": "Connect intuition to formulas, practical workflows, and trade-offs.",
+        "advanced": "Examine mathematical assumptions, optimization, and failure modes.",
+    }
     lines = [
         f"## Demo explanation: {message}",
         "",
-        f"This is a local demonstration at **{lvl}** level tailored for **{pref}** learning. {level_note}",
+        f"This is a local demonstration at **{level}** level for **{preference}** learning. {notes[level]}",
     ]
-    if pref == "code":
+    if preference == "code":
         lines.extend([
             "",
             "```python",
-            "# Example ML workflow scaffold (demo mode)",
+            "# Demo scaffold: replace X and y with your dataset.",
             "from sklearn.model_selection import train_test_split",
-            "",
-            "X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)",
-            "# Fit preprocessing and model on X_train only, then evaluate on X_test",
+            "X_train, X_test, y_train, y_test = train_test_split(",
+            "    X, y, test_size=0.2, random_state=42",
+            ")",
             "```",
         ])
-    elif pref == "visual":
-        diagram_info = _fallback_mermaid(message, lvl)
-        lines.extend([
-            "",
-            "```mermaid",
-            diagram_info["mermaid"],
-            "```",
-        ])
-    elif pref == "audio":
+    elif preference == "visual":
+        diagram = _fallback_mermaid(message, level)["mermaid"]
+        lines.extend(["", "```mermaid", diagram, "```"])
+    elif preference == "audio":
         lines.extend([
             "",
             f"Let us walk through {message} step by step. Start with the intuition, "
-            "look at how the model learns from training examples, and always verify performance on unseen data.",
+            "understand how the model learns from examples, and evaluate it on unseen data.",
         ])
-    if context:
+    if isinstance(context, str) and context.strip():
         excerpt = context.split("\n\n")[0][:280]
         lines.extend(["", f"**Course reference:** {excerpt}"])
     profile_note = _format_learner_profile(learner_profile)
     if profile_note:
         lines.extend(["", f"**Personalization context:** {profile_note}"])
-    lines.extend([
-        "",
-        "Add GROQ_API_KEY to backend/.env and restart the backend for live AI answers.",
-    ])
+    if ai_provider() == "demo":
+        lines.extend(["", "Configure GROQ_API_KEY or OPENAI_API_KEY in the backend environment for live AI answers."])
+    else:
+        lines.extend(["", f"Live {ai_provider().upper()} AI is temporarily unavailable. Check the API key, model, and backend logs."])
     return "\n".join(lines)
 
-
-def tutor_with_meta(message, level, preference, context, history, learner_profile=None):
+def tutor_with_meta(message, level="beginner", preference="text", context="", history=None, learner_profile=None):
+    if not isinstance(message, str) or not message.strip():
+        raise ValueError("Tutor message must be a non-empty string.")
+    if not isinstance(context, str):
+        context = ""
     provider = ai_provider()
     active_model = model_name()
+    level = normalize_level(level)
+    preference = preference.strip().lower() if isinstance(preference, str) else "text"
+    if preference not in PREFERENCE_GUIDANCE:
+        preference = "text"
+
     c = client()
-    lvl = normalize_level(level)
-    pref = (preference or "text").strip().lower()
-    if pref not in PREFERENCE_GUIDANCE:
-        pref = "text"
     if not c:
-        logger.info("Tutor running in demo mode (provider=%s)", provider)
+        reason = "No API key configured or client initialization failed."
         return {
-            "answer": _demo_tutor(message, lvl, pref, context, learner_profile),
+            "answer": _demo_tutor(message, level, preference, context, learner_profile),
             "source": "demo",
             "provider": provider,
-            "model": active_model if provider != "demo" else "demo",
+            "model": active_model,
             "is_demo": True,
-            "fallback_reason": "No API key configured or client initialization failed" if provider != "demo" else None,
+            "fallback_reason": reason,
         }
 
-    level_hint = LEVEL_GUIDANCE.get(lvl, LEVEL_GUIDANCE["beginner"])
-    pref_hint = PREFERENCE_GUIDANCE.get(pref, PREFERENCE_GUIDANCE["text"])
     system_prompt = (
-        f"You are LearnML, an accurate and encouraging Machine Learning tutor. "
-        f"Target difficulty: {lvl}. {level_hint} "
-        f"Preferred presentation format: {pref}. {pref_hint} "
-        "Never claim code was executed. Use supplied course context when relevant."
+        f"You are LearnML, an accurate Machine Learning tutor. Target difficulty: {level}. "
+        f"{LEVEL_GUIDANCE[level]} Preferred presentation: {preference}. "
+        f"{PREFERENCE_GUIDANCE[preference]} Use supplied course context when relevant. "
+        "Never claim code was executed. Distinguish facts from uncertainty."
     )
-    msgs = [{"role": "system", "content": system_prompt}]
-
+    messages = [{"role": "system", "content": system_prompt}]
     profile_note = _format_learner_profile(learner_profile)
     if profile_note:
-        msgs.append({
-            "role": "system",
-            "content": (
-                "Learner personalization profile (adapt analogies and bridge concepts accordingly): "
-                + profile_note
-            ),
-        })
+        messages.append({"role": "system", "content": "Learner profile: " + profile_note})
+    if context.strip():
+        messages.append({"role": "system", "content": "Retrieved course material:\n" + context[:8000]})
 
-    if context:
-        msgs.append({"role": "system", "content": "Retrieved course material:\n" + context})
+    if isinstance(history, list):
+        for item in history[-8:]:
+            if not isinstance(item, dict):
+                continue
+            role = item.get("role")
+            content = item.get("content")
+            if role in ("user", "assistant") and isinstance(content, str) and content.strip():
+                messages.append({"role": role, "content": content[:3000]})
+    messages.append({"role": "user", "content": message[:8000]})
 
-    for item in (history or [])[-8:]:
-        if item.get("role") in ("user", "assistant") and isinstance(item.get("content"), str):
-            msgs.append({"role": item["role"], "content": item["content"][:3000]})
-
-    msgs.append({"role": "user", "content": message})
     try:
-        result = c.chat.completions.create(model=active_model, messages=msgs, temperature=0.4)
-        content = result.choices[0].message.content or "No response generated."
-        logger.info("Tutor completion succeeded: provider=%s model=%s", provider, active_model)
+        result = c.chat.completions.create(
+            model=active_model,
+            messages=messages,
+            temperature=0.4,
+        )
+        answer = result.choices[0].message.content if result.choices else None
+        if not isinstance(answer, str) or not answer.strip():
+            raise ValueError("The AI provider returned an empty tutor response.")
         return {
-            "answer": content,
+            "answer": answer,
             "source": provider,
             "provider": provider,
             "model": active_model,
@@ -450,13 +603,11 @@ def tutor_with_meta(message, level, preference, context, history, learner_profil
     except Exception as exc:
         reason = _sanitize_error_text(exc)
         logger.warning(
-            "Tutor completion failed, returning fallback: provider=%s model=%s error=%s",
-            provider,
-            active_model,
-            reason,
+            "Tutor completion failed; using demo fallback. provider=%s model=%s error=%s",
+            provider, active_model, reason,
         )
         return {
-            "answer": _demo_tutor(message, lvl, pref, context, learner_profile),
+            "answer": _demo_tutor(message, level, preference, context, learner_profile),
             "source": "fallback",
             "provider": provider,
             "model": active_model,
@@ -464,52 +615,110 @@ def tutor_with_meta(message, level, preference, context, history, learner_profil
             "fallback_reason": reason,
         }
 
-
-def tutor(message, level, preference, context, history, learner_profile=None):
+def tutor(message, level="beginner", preference="text", context="", history=None, learner_profile=None):
     return tutor_with_meta(
-        message,
-        level,
-        preference,
-        context,
-        history,
-        learner_profile=learner_profile,
+        message, level, preference, context, history, learner_profile
     )["answer"]
 
+def _general_sample_questions(topic, level):
+    return [
+        {
+            "question": f"What is a sensible first step when learning {topic}?",
+            "options": [
+                "Understand its purpose and assumptions",
+                "Ignore the data",
+                "Always maximize model complexity",
+                "Skip evaluation",
+            ],
+            "answer": 0,
+            "explanation": "Understand the problem, assumptions, and intended use before choosing a method.",
+        },
+        {
+            "question": "Why should a model be evaluated on unseen data?",
+            "options": [
+                "To estimate how well it generalizes",
+                "To guarantee 100% accuracy",
+                "To avoid preprocessing",
+                "To increase training rows",
+            ],
+            "answer": 0,
+            "explanation": "Unseen data helps estimate performance on new examples.",
+        },
+        {
+            "question": "What is data leakage?",
+            "options": [
+                "Using information unavailable at prediction time",
+                "Saving a data backup",
+                "Plotting a chart",
+                "Scaling training features",
+            ],
+            "answer": 0,
+            "explanation": "Leakage lets information from outside the training process influence model fitting.",
+        },
+        {
+            "question": "Why establish a baseline model?",
+            "options": [
+                "To create a comparison point",
+                "To avoid testing",
+                "To guarantee success",
+                "To remove labels",
+            ],
+            "answer": 0,
+            "explanation": "A baseline shows whether a more complex model adds value.",
+        },
+        {
+            "question": "What should you do when validation performance is poor?",
+            "options": [
+                "Inspect data, features, and assumptions",
+                "Hide the result",
+                "Delete the test set",
+                "Always add more layers",
+            ],
+            "answer": 0,
+            "explanation": "Diagnose the workflow before changing model complexity.",
+        },
+    ]
 
 def sample_quiz(topic, count, level="beginner"):
-    lvl = normalize_level(level)
-    general_questions = [
-        {"question": f"What is a good first step when learning {topic} at a {lvl} level?", "options": ["Understand its purpose and assumptions", "Ignore the data", "Always maximize model complexity", "Skip evaluation"], "answer": 0, "explanation": "Understand the problem, assumptions and intended use."},
-        {"question": "Why should a model be evaluated on unseen data?", "options": ["To estimate generalization", "To guarantee 100% accuracy", "To avoid preprocessing", "To increase training rows"], "answer": 0, "explanation": "Unseen data gives a better estimate of performance on new examples."},
-        {"question": "What is data leakage?", "options": ["Using information unavailable at prediction time", "Saving a data backup", "Plotting a chart", "Scaling training features"], "answer": 0, "explanation": "Leakage makes evaluation results misleadingly optimistic."},
-        {"question": "Why establish a baseline model?", "options": ["To create a comparison point", "To avoid testing", "To guarantee success", "To remove labels"], "answer": 0, "explanation": "A baseline helps determine whether a complex model adds value."},
-        {"question": "What should you do when validation performance is poor?", "options": ["Inspect data, features and assumptions", "Hide the result", "Delete the test set", "Always add more layers"], "answer": 0, "explanation": "Diagnose the workflow before changing model complexity."},
-    ]
-    normalized = (topic or "").strip().lower()
-    topic_specific = []
-    for key, items in TOPIC_SAMPLE_QUESTIONS.items():
+    topic = topic.strip() if isinstance(topic, str) and topic.strip() else "Machine Learning"
+    try:
+        count = int(count)
+    except (TypeError, ValueError):
+        count = 5
+    count = max(1, min(count, 20))
+    normalized = topic.lower()
+    specific = []
+    for key, questions in TOPIC_SAMPLE_QUESTIONS.items():
         if key in normalized or normalized in key:
-            topic_specific.extend(items)
-
-    pool = topic_specific + general_questions
-    target_count = max(3, min(count, len(pool)))
-    return {"questions": pool[:target_count]}
-
+            specific.extend(questions)
+    pool = specific + _general_sample_questions(topic, normalize_level(level))
+    # Repeat safe general questions with a distinct wording only if caller asks for more
+    # than the available bank. This guarantees the requested count in demo mode.
+    result = []
+    index = 0
+    while len(result) < count:
+        source = pool[index % len(pool)]
+        item = dict(source)
+        if index >= len(pool):
+            item["question"] = f"{source['question']} (practice variation {index // len(pool) + 1})"
+        result.append(item)
+        index += 1
+    return {"questions": result}
 
 def extract_json_dict(text):
-    cleaned = (text or "").strip()
+    if not isinstance(text, str) or not text.strip():
+        raise ValueError("The AI provider returned empty JSON content.")
+    cleaned = text.strip()
     fence = re.match(r"^```(?:json)?\s*(.*?)\s*```$", cleaned, flags=re.DOTALL | re.IGNORECASE)
     if fence:
         cleaned = fence.group(1).strip()
     parsed = json.loads(cleaned)
     if not isinstance(parsed, dict):
-        raise ValueError("Expected JSON object.")
+        raise ValueError("Expected a JSON object.")
     return parsed
-
 
 def _extract_json_payload(text):
     return extract_json_dict(text)
-
 
 def chat_json(system_prompt, user_prompt, temperature=0.3):
     c = client()
@@ -524,325 +733,147 @@ def chat_json(system_prompt, user_prompt, temperature=0.3):
         response_format={"type": "json_object"},
         temperature=temperature,
     )
+    if not result.choices:
+        raise ValueError("The AI provider returned no completion choices.")
     return extract_json_dict(result.choices[0].message.content)
 
+def _valid_quiz_question(question):
+    if not isinstance(question, dict):
+        return None
+    question_text = question.get("question")
+    options = question.get("options")
+    answer = question.get("answer")
+    explanation = question.get("explanation")
+    if not isinstance(question_text, str) or not question_text.strip():
+        return None
+    if not isinstance(options, list) or len(options) != 4:
+        return None
+    if any(not isinstance(option, str) or not option.strip() for option in options):
+        return None
+    if isinstance(answer, bool) or not isinstance(answer, int) or answer not in (0, 1, 2, 3):
+        return None
+    if not isinstance(explanation, str) or not explanation.strip():
+        return None
+    return {
+        "question": question_text.strip(),
+        "options": [option.strip() for option in options],
+        "answer": answer,
+        "explanation": explanation.strip(),
+    }
 
-MAX_QUIZ_ATTEMPTS = 3
-
-
-def quiz(topic, level, count, learner_profile=None, context=""):
-    lvl = normalize_level(level)
+def quiz(topic, level="beginner", count=5, learner_profile=None, context=""):
+    topic = topic.strip() if isinstance(topic, str) and topic.strip() else "Machine Learning"
+    try:
+        count = max(1, min(int(count), 20))
+    except (TypeError, ValueError):
+        count = 5
+    level = normalize_level(level)
+    fallback = sample_quiz(topic, count, level)
     c = client()
     if not c:
-        return sample_quiz(topic, count, level=lvl)
+        return fallback
 
-    personalization_note = ""
+    personalization = ""
     if isinstance(learner_profile, dict):
-        topic_avg = _lookup_topic_score(learner_profile.get("topic_averages"), topic)
-        if topic_avg is not None:
-            if topic_avg < 60:
-                personalization_note = (
-                    f" Note: the learner averaged {topic_avg}% on {topic} previously; "
-                    "emphasize core concepts, common misconceptions, and diagnostic intuition."
-                )
-            elif topic_avg >= 80:
-                personalization_note = (
-                    f" Note: the learner averaged {topic_avg}% on {topic} previously; "
-                    "include deeper applied scenarios, edge cases, and trade-offs."
-                )
-
-    context_note = f" Course reference: {context[:600]}" if context else ""
+        score = _lookup_topic_score(learner_profile.get("topic_averages"), topic)
+        if score is not None and score < 60:
+            personalization = (
+                f"The learner previously scored {score:.1f}% on this topic. "
+                "Emphasize fundamentals and common misconceptions."
+            )
+        elif score is not None and score >= 80:
+            personalization = (
+                f"The learner previously scored {score:.1f}% on this topic. "
+                "Include applied scenarios, edge cases, and trade-offs."
+            )
+    context_note = context[:600] if isinstance(context, str) else ""
     valid = []
-    seen_questions = set()
+    seen = set()
 
-    for _attempt in range(MAX_QUIZ_ATTEMPTS):
+    for attempt in range(MAX_QUIZ_ATTEMPTS):
         remaining = count - len(valid)
         if remaining <= 0:
             break
         prompt = (
-            f'Create {remaining} {lvl} multiple-choice questions about {topic}.{personalization_note}{context_note} '
-            'Return JSON only: {"questions":[{"question":"...","options":["A","B","C","D"],"answer":0,"explanation":"..."}]}. '
-            "Exactly four options; answer is integer index 0-3; every question must have a non-empty explanation."
+            f"Create exactly {remaining} multiple-choice questions about {topic} at {level} level. "
+            f"{personalization} Course context: {context_note}. "
+            'Return JSON only in this shape: {"questions":[{"question":"...","options":["A","B","C","D"],'
+            '"answer":0,"explanation":"..."}]}. Exactly four non-empty options; answer must be integer 0-3; '
+            "explanation must be non-empty. Do not repeat these existing questions: "
+            + json.dumps(sorted(seen))
         )
         try:
-            raw = chat_json(
-                "Create accurate educational ML quizzes. Return strict JSON only.",
+            payload = chat_json(
+                "Create accurate educational machine-learning quizzes. Return strict JSON only.",
                 prompt,
                 temperature=0.3,
             )
-        except Exception:
-            if _attempt == MAX_QUIZ_ATTEMPTS - 1 and not valid:
-                return sample_quiz(topic, count, level=lvl)
+        except Exception as exc:
+            logger.warning("Quiz generation attempt %s failed: %s", attempt + 1, _sanitize_error_text(exc))
             continue
-
-        if not raw:
+        if not isinstance(payload, dict):
             continue
+        questions = payload.get("questions")
+        if not isinstance(questions, list):
+            continue
+        for raw_question in questions:
+            question = _valid_quiz_question(raw_question)
+            if not question:
+                continue
+            dedupe_key = re.sub(r"\s+", " ", question["question"].lower()).strip()
+            if dedupe_key in seen:
+                continue
+            seen.add(dedupe_key)
+            valid.append(question)
+            if len(valid) >= count:
+                break
 
-        for q in raw.get("questions", []):
-            q_text = str(q.get("question", "")).strip()
-            options = q.get("options", [])
-            answer = q.get("answer")
-            explanation = str(q.get("explanation", "")).strip()
-            if (
-                q_text
-                and q_text not in seen_questions
-                and isinstance(options, list)
-                and len(options) == 4
-                and not isinstance(answer, bool)
-                and answer in (0, 1, 2, 3)
-                and explanation
-            ):
-                seen_questions.add(q_text)
-                valid.append({
-                    "question": q_text,
-                    "options": [str(x) for x in options],
-                    "answer": answer,
-                    "explanation": explanation,
-                })
-                if len(valid) >= count:
-                    break
+    if len(valid) >= count:
+        return {"questions": valid[:count]}
 
+    # If the live model returns too few valid questions, complete the quiz with
+    # deterministic local questions rather than returning HTTP 500.
+    for question in fallback["questions"]:
+        key = re.sub(r"\s+", " ", question["question"].lower()).strip()
+        if key not in seen:
+            valid.append(question)
+            seen.add(key)
+        if len(valid) >= count:
+            break
     if len(valid) < count:
-        raise RuntimeError(f"Could not generate {count} valid unique quiz questions")
-
+        # sample_quiz guarantees count, but this is a defensive final safeguard.
+        extra = sample_quiz(topic, count + len(valid), level)["questions"]
+        for question in extra:
+            key = re.sub(r"\s+", " ", question["question"].lower()).strip()
+            if key not in seen:
+                valid.append(question)
+                seen.add(key)
+            if len(valid) >= count:
+                break
     return {"questions": valid[:count]}
 
-
-TOPIC_MERMAID_FALLBACKS = {
-    "linear regression": {
-        "beginner": (
-            "flowchart TD\n"
-            "    A[Input Features X] --> B[Multiply by Weights and Add Bias]\n"
-            "    B --> C[Predicted Value y_hat]\n"
-            "    C --> D[Compare with Actual Target y]\n"
-            "    D --> E[Squared Error Loss]\n"
-            "    E --> F[Adjust Weights to Reduce Error]"
-        ),
-        "intermediate": (
-            "flowchart TD\n"
-            "    A[Train Split Features X] --> B[Linear Hypothesis y_hat = Xw + b]\n"
-            "    B --> C[Compute Residuals y - y_hat]\n"
-            "    C --> D[Minimize MSE / OLS Objective]\n"
-            "    D --> E{Solver Choice}\n"
-            "    E -->|Closed Form| F[Normal Equation]\n"
-            "    E -->|Iterative| G[Gradient Descent Updates]\n"
-            "    F --> H[Evaluate RMSE and R-squared on Test Set]\n"
-            "    G --> H"
-        ),
-        "advanced": (
-            "flowchart TD\n"
-            "    A[Design Matrix X] --> B[Check Collinearity and Conditioning]\n"
-            "    B --> C[Linear Predictor y_hat = Xw]\n"
-            "    C --> D[MSE Objective + Optional L1/L2 Penalty]\n"
-            "    D --> E[QR/SVD Closed Form or Stochastic Gradient Descent]\n"
-            "    E --> F[Residual Diagnostics: Homoscedasticity & Normality]\n"
-            "    F --> G[Generalization Check on Held-Out Fold]"
-        ),
-    },
-    "decision trees": {
-        "beginner": (
-            "flowchart TD\n"
-            "    A[All Training Examples] --> B[Pick Best Feature Split]\n"
-            "    B --> C{Condition True?}\n"
-            "    C -->|Yes| D[Left Child Subset]\n"
-            "    C -->|No| E[Right Child Subset]\n"
-            "    D --> F[Repeat Until Leaf Node]\n"
-            "    E --> F\n"
-            "    F --> G[Predict Majority Class or Mean]"
-        ),
-        "intermediate": (
-            "flowchart TD\n"
-            "    A[Node Dataset] --> B[Evaluate Candidate Feature Thresholds]\n"
-            "    B --> C[Compute Gini Impurity or Entropy Reduction]\n"
-            "    C --> D{Stopping Criteria Met?}\n"
-            "    D -->|max_depth or min_samples_leaf| E[Create Leaf Prediction]\n"
-            "    D -->|No| F[Split into Left and Right Children]\n"
-            "    F --> A\n"
-            "    E --> G[Validate Complexity and Prune if Overfitting]"
-        ),
-        "advanced": (
-            "flowchart TD\n"
-            "    A[Current Partition R_m] --> B[Greedy Search over j, s for Impurity Gain]\n"
-            "    B --> C[Compute Weighted Child Gini / Entropy / MSE]\n"
-            "    C --> D{Gain > Threshold & Constraints Satisfied?}\n"
-            "    D -->|No| E[Assign Terminal Leaf Estimate]\n"
-            "    D -->|Yes| F[Recurse on R_left and R_right]\n"
-            "    F --> G[Cost-Complexity Pruning alpha * |T|]\n"
-            "    G --> H[Select Optimal Subtree via Cross-Validation]"
-        ),
-    },
-    "neural networks": {
-        "beginner": (
-            "flowchart TD\n"
-            "    A[Input Layer Features] --> B[Hidden Layer: Weighted Sum]\n"
-            "    B --> C[Activation Function e.g. ReLU]\n"
-            "    C --> D[Output Layer Prediction]\n"
-            "    D --> E[Measure Prediction Loss]\n"
-            "    E --> F[Backpropagation Updates Weights]\n"
-            "    F --> B"
-        ),
-        "intermediate": (
-            "flowchart TD\n"
-            "    A[Mini-Batch Inputs X] --> B[Forward Pass: z = Wx + b]\n"
-            "    B --> C[Nonlinear Activation a = ReLU or Sigmoid]\n"
-            "    C --> D[Output Logits and Loss Function]\n"
-            "    D --> E[Backpropagation: Compute Gradients dL/dW]\n"
-            "    E --> F[Optimizer Step e.g. Adam / SGD]\n"
-            "    F --> G{Validation Loss Improving?}\n"
-            "    G -->|Yes| A\n"
-            "    G -->|No| H[Early Stopping or Regularization]"
-        ),
-        "advanced": (
-            "flowchart TD\n"
-            "    A[Normalized Mini-Batch] --> B[Affine Transform + Normalization]\n"
-            "    B --> C[Nonlinear Activation + Dropout Mask]\n"
-            "    C --> D[Task Loss + L2 Weight Decay]\n"
-            "    D --> E[Reverse-Mode Autodiff / Chain Rule]\n"
-            "    E --> F[Gradient Clipping & Adaptive Optimizer Update]\n"
-            "    F --> G[Monitor Train vs Validation Curves & Gradient Norms]"
-        ),
-    },
-    "k-means": {
-        "beginner": (
-            "flowchart TD\n"
-            "    A[Unlabeled Data Points] --> B[Choose Number of Clusters k]\n"
-            "    B --> C[Place k Initial Centroids]\n"
-            "    C --> D[Assign Each Point to Nearest Centroid]\n"
-            "    D --> E[Move Centroids to Cluster Averages]\n"
-            "    E --> F{Centroids Still Moving?}\n"
-            "    F -->|Yes| D\n"
-            "    F -->|No| G[Final Clusters]"
-        ),
-        "intermediate": (
-            "flowchart TD\n"
-            "    A[Standardize Features] --> B[Initialize k Centroids via k-means++]\n"
-            "    B --> C[E-Step: Assign Points by Euclidean Distance]\n"
-            "    C --> D[M-Step: Recompute Centroid Means]\n"
-            "    D --> E{Assignments Unchanged or Tol Reached?}\n"
-            "    E -->|No| C\n"
-            "    E -->|Yes| F[Evaluate Inertia and Silhouette Score]"
-        ),
-        "advanced": (
-            "flowchart TD\n"
-            "    A[Scaled Feature Matrix X] --> B[k-means++ Probabilistic Seeding]\n"
-            "    B --> C[Assign x_i to argmin_j ||x_i - mu_j||^2]\n"
-            "    C --> D[Update mu_j = Mean of Cluster C_j]\n"
-            "    D --> E[Check Within-Cluster Sum of Squares Delta]\n"
-            "    E -->|Delta > eps| C\n"
-            "    E -->|Converged| F[Compare Multiple Restarts & Silhouette across k]"
-        ),
-    },
-    "random forest": {
-        "beginner": (
-            "flowchart TD\n"
-            "    A[Training Dataset] --> B[Create Multiple Bootstrap Samples]\n"
-            "    B --> C[Train Tree 1 with Random Features]\n"
-            "    B --> D[Train Tree 2 with Random Features]\n"
-            "    B --> E[Train Tree N with Random Features]\n"
-            "    C --> F[Combine Predictions: Vote or Average]\n"
-            "    D --> F\n"
-            "    E --> F\n"
-            "    F --> G[Final Ensemble Prediction]"
-        ),
-        "intermediate": (
-            "flowchart TD\n"
-            "    A[Training Data] --> B[Bootstrap Resampling with Replacement]\n"
-            "    B --> C[Grow Unpruned Trees Using max_features Subsets]\n"
-            "    C --> D[Out-of-Bag Samples Estimate Error]\n"
-            "    C --> E[Aggregate Trees: Majority Vote or Mean]\n"
-            "    E --> F[Reduced Variance Compared with Single Tree]"
-        ),
-        "advanced": (
-            "flowchart TD\n"
-            "    A[Dataset D of Size N] --> B[Draw B Bootstrap Samples D_b]\n"
-            "    B --> C[At Each Split Sample m << p Features]\n"
-            "    C --> D[Minimize Node Impurity to Decorrelate Trees]\n"
-            "    D --> E[Aggregate B Estimators: Bagging Variance Reduction]\n"
-            "    E --> F[Inspect OOB Error & Permutation Feature Importance]"
-        ),
-    },
-    "logistic regression": {
-        "beginner": (
-            "flowchart TD\n"
-            "    A[Input Features] --> B[Compute Weighted Sum]\n"
-            "    B --> C[Apply Sigmoid Function]\n"
-            "    C --> D[Probability Between 0 and 1]\n"
-            "    D --> E{Probability >= Threshold?}\n"
-            "    E -->|Yes| F[Predict Class 1]\n"
-            "    E -->|No| G[Predict Class 0]"
-        ),
-    },
-    "k-nearest neighbors": {
-        "beginner": (
-            "flowchart TD\n"
-            "    A[Scale Numeric Features] --> B[Receive Query Point]\n"
-            "    B --> C[Compute Distances to Training Points]\n"
-            "    C --> D[Select k Closest Neighbors]\n"
-            "    D --> E[Majority Vote or Mean Value]"
-        ),
-    },
-    "support vector machines": {
-        "beginner": (
-            "flowchart TD\n"
-            "    A[Labeled Training Points] --> B[Optional Kernel Mapping]\n"
-            "    B --> C[Find Maximum-Margin Hyperplane]\n"
-            "    C --> D[Identify Critical Support Vectors]\n"
-            "    D --> E[Classify New Points by Side of Margin]"
-        ),
-    },
-    "model evaluation": {
-        "beginner": (
-            "flowchart TD\n"
-            "    A[Full Dataset] --> B[Split Train, Validation, and Test]\n"
-            "    B --> C[Fit Preprocessing on Train Only]\n"
-            "    C --> D[Train and Tune on Train/Validation]\n"
-            "    D --> E[Final Evaluation on Untouched Test Set]"
-        ),
-    },
-    "overfitting and regularization": {
-        "beginner": (
-            "flowchart TD\n"
-            "    A[Compare Train vs Validation Error] --> B{Large Gap?}\n"
-            "    B -->|Yes - Overfitting| C[Apply L1/L2 Regularization or Simplify]\n"
-            "    B -->|No| D[Model Generalizes Well]\n"
-            "    C --> E[Re-evaluate on Validation Data]"
-        ),
-    },
-}
-
 _UNSAFE_MERMAID_PATTERNS = (
-    r"<\s*script",
-    r"</\s*script",
-    r"<\s*iframe",
-    r"javascript\s*:",
-    r"vbscript\s*:",
-    r"data\s*:\s*text/html",
-    r"\bon\w+\s*=",
-    r"^\s*click\s+.*\bhref\b",
+    r"<\s*script", r"</\s*script", r"<\s*iframe",
+    r"javascript\s*:", r"vbscript\s*:", r"data\s*:\s*text/html",
+    r"\bon\w+\s*=", r"^\s*click\s+.*\bhref\b",
 )
 
-
 def _strip_mermaid_fences(text):
-    cleaned = (text or "").strip()
-    fence = re.search(r"```(?:mermaid)?\s*(.*?)\s*```", cleaned, flags=re.DOTALL | re.IGNORECASE)
-    if fence:
-        cleaned = fence.group(1).strip()
-    return cleaned
-
+    if not isinstance(text, str):
+        return ""
+    cleaned = text.strip()
+    match = re.search(r"```(?:mermaid)?\s*(.*?)\s*```", cleaned, flags=re.DOTALL | re.IGNORECASE)
+    return match.group(1).strip() if match else cleaned
 
 def sanitize_mermaid(text):
-    """Strip markdown fences, remove unsafe directives/HTML, and normalize whitespace."""
     cleaned = _strip_mermaid_fences(text)
-    if not cleaned:
-        return ""
     safe_lines = []
     for raw_line in cleaned.splitlines():
         line = raw_line.rstrip()
         if not line.strip():
             continue
-        if any(re.search(pat, line, flags=re.IGNORECASE) for pat in _UNSAFE_MERMAID_PATTERNS):
+        if any(re.search(pattern, line, flags=re.IGNORECASE) for pattern in _UNSAFE_MERMAID_PATTERNS):
             continue
-        # Strip any residual HTML tags that could interfere with strict Mermaid rendering
         line = re.sub(r"<[^>]+>", "", line).strip()
         if line:
             safe_lines.append(line)
@@ -850,27 +881,54 @@ def sanitize_mermaid(text):
 
 
 def validate_mermaid(mermaid_text):
-    """Validate that text is a safe, syntactically plausible Mermaid flowchart."""
-    if not mermaid_text or len(mermaid_text) > 6000:
+    if not isinstance(mermaid_text, str) or not mermaid_text:
         return False
-    if any(re.search(pat, mermaid_text, flags=re.IGNORECASE | re.MULTILINE) for pat in _UNSAFE_MERMAID_PATTERNS):
+
+    if len(mermaid_text) > 6000:
         return False
-    lines = [line.strip() for line in mermaid_text.splitlines() if line.strip()]
+
+    if any(
+        re.search(pattern, mermaid_text, flags=re.IGNORECASE | re.MULTILINE)
+        for pattern in _UNSAFE_MERMAID_PATTERNS
+    ):
+        return False
+
+    lines = [
+        line.strip()
+        for line in mermaid_text.splitlines()
+        if line.strip()
+    ]
+
     if len(lines) < 2:
         return False
-    header = lines[0]
-    if not re.match(r"^(flowchart|graph)\s+(TD|TB|BT|RL|LR)\b", header):
+
+    if not re.match(
+        r"^(flowchart|graph)\s+(TD|TB|BT|RL|LR)\b",
+        lines[0],
+    ):
         return False
-    body = "\n".join(lines[1:])
-    if not re.search(r"(-->|---|-\.->|==>|-->\|)", body):
+
+    # Reject unsupported or malformed node definitions.
+    if not re.search(r"-->|---|-\.->|==>", "\n".join(lines[1:])):
         return False
+
+    # Reject unquoted parentheses in square-bracket node labels.
+    for line in lines[1:]:
+        if "[" in line and "]" in line:
+            label_match = re.search(r"\[(.*?)\]", line)
+
+            if label_match:
+                label = label_match.group(1)
+                if "(" in label or ")" in label:
+                    return False
+
     return True
 
 
 def _fallback_mermaid(topic, level="beginner"):
-    lvl = normalize_level(level)
-    normalized = (topic or "").strip().lower()
-    alias_map = {
+    level = normalize_level(level)
+    normalized = topic.strip().lower() if isinstance(topic, str) else ""
+    aliases = {
         "k-means clustering": "k-means",
         "kmeans": "k-means",
         "k means": "k-means",
@@ -878,69 +936,74 @@ def _fallback_mermaid(topic, level="beginner"):
         "decision tree": "decision trees",
         "neural network": "neural networks",
     }
-    lookup_key = alias_map.get(normalized, normalized)
-
-    matched_entry = TOPIC_MERMAID_FALLBACKS.get(lookup_key)
-    if matched_entry is None:
-        for key, variants in TOPIC_MERMAID_FALLBACKS.items():
-            if key in lookup_key or lookup_key in key:
-                matched_entry = variants
+    key = aliases.get(normalized, normalized)
+    entry = TOPIC_MERMAID_FALLBACKS.get(key)
+    if entry is None:
+        for candidate, diagrams in TOPIC_MERMAID_FALLBACKS.items():
+            if candidate in key or key in candidate:
+                entry = diagrams
                 break
-
-    if matched_entry is not None:
-        diagram = matched_entry.get(lvl) or matched_entry.get("beginner") or next(iter(matched_entry.values()))
+    if entry:
+        diagram = entry.get(level) or entry.get("beginner") or next(iter(entry.values()))
         return {"mermaid": diagram, "source": "fallback"}
-
-    safe_topic = re.sub(r"[^A-Za-z0-9 _-]", "", (topic or "ML Concept").strip()) or "ML Concept"
-    generic = (
-        "flowchart TD\n"
-        f"    A[Input Data for {safe_topic}] --> B[Preprocess on Train Split]\n"
-        "    B --> C[Fit Model Parameters]\n"
-        "    C --> D[Validate and Tune]\n"
-        "    D --> E[Evaluate on Unseen Test Data]"
-    )
-    return {"mermaid": generic, "source": "fallback"}
-
+    safe_topic = re.sub(r"[^A-Za-z0-9 _-]", "", topic if isinstance(topic, str) else "")
+    safe_topic = safe_topic.strip() or "Machine Learning"
+    return {
+        "mermaid": (
+            "flowchart TD\n"
+            f"    A[Input Data for {safe_topic}] --> B[Preprocess Training Data]\n"
+            "    B --> C[Fit Model Parameters]\n"
+            "    C --> D[Validate and Tune]\n"
+            "    D --> E[Evaluate on Unseen Test Data]"
+        ),
+        "source": "fallback",
+    }
 
 def generate_mermaid_diagram(topic, level="beginner"):
-    """Generate and validate a topic-specific Mermaid flowchart for an ML concept."""
-    topic_name = (topic or "").strip() or "Machine Learning"
-    lvl = normalize_level(level)
-    fallback = _fallback_mermaid(topic_name, lvl)
-
+    topic_name = topic.strip() if isinstance(topic, str) and topic.strip() else "Machine Learning"
+    level = normalize_level(level)
+    fallback = _fallback_mermaid(topic_name, level)
     c = client()
     if not c:
-        return {"topic": topic_name, "level": lvl, **fallback}
+        return {"topic": topic_name, "level": level, **fallback}
 
-    level_hint = LEVEL_GUIDANCE.get(lvl, LEVEL_GUIDANCE["beginner"])
     prompt = (
-        f"Create a concise, accurate Mermaid flowchart (`flowchart TD`) illustrating '{topic_name}' "
-        f"at a {lvl} ML level. {level_hint} "
-        "Rules: output ONLY valid Mermaid syntax starting with `flowchart TD`, 5 to 10 nodes, "
-        "no markdown fences, no HTML tags, no `click` links, and use simple alphanumeric node IDs like A, B, C."
+        f"Create a concise, accurate Mermaid flowchart (flowchart TD) for '{topic_name}' "
+        f"at {level} machine-learning level. {LEVEL_GUIDANCE[level]} "
+        "Return Mermaid syntax only, 5 to 10 nodes, no Markdown fences, HTML, or click links. "
+        "Use simple alphanumeric node IDs. "
+           "Use only simple square-bracket nodes like A[Input Data]. "
+"Do not use parentheses, brackets, quotes, HTML, or special symbols inside node labels. "
+"Use short plain-text labels and standard --> arrows only. "
+"Every connection must be on a separate line."
     )
+    provider = ai_provider()
+    active_model = model_name()
     try:
         result = c.chat.completions.create(
-            model=model_name(),
+            model=active_model,
             messages=[
                 {
                     "role": "system",
-                    "content": "You generate clean, valid Mermaid flowcharts for Machine Learning concepts. Return Mermaid syntax only.",
+                    "content": "Generate safe, syntactically plausible Mermaid flowcharts for machine learning. Return Mermaid only.",
                 },
                 {"role": "user", "content": prompt},
             ],
             temperature=0.2,
         )
-        raw = result.choices[0].message.content or ""
-        cleaned = sanitize_mermaid(raw)
+        raw = result.choices[0].message.content if result.choices else ""
+        cleaned = sanitize_mermaid(raw or "")
         if validate_mermaid(cleaned):
-            return {"topic": topic_name, "level": lvl, "mermaid": cleaned, "source": "groq"}
+            return {
+                "topic": topic_name,
+                "level": level,
+                "mermaid": cleaned,
+                "source": provider,
+            }
+        logger.warning("AI returned invalid Mermaid; using fallback. provider=%s model=%s", provider, active_model)
     except Exception as exc:
         logger.warning(
-            "Diagram generation failed, using fallback: provider=%s model=%s error=%s",
-            ai_provider(),
-            model_name(),
-            _sanitize_error_text(exc),
+            "Diagram generation failed; using fallback. provider=%s model=%s error=%s",
+            provider, active_model, _sanitize_error_text(exc),
         )
-
-    return {"topic": topic_name, "level": lvl, **fallback}
+    return {"topic": topic_name, "level": level, **fallback}

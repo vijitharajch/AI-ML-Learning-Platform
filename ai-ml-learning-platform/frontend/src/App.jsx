@@ -40,6 +40,7 @@ import CodePlayground from './components/CodePlayground';
 import MLVisualizer from './components/MLVisualizer';
 import VoiceLearning from './components/VoiceLearning';
 import LearningRoadmap from './components/LearningRoadmap';
+import AiStatusBadge from './components/AiStatusBadge';
 
 const DEFAULT_TOPICS = [
   'Introduction to Machine Learning',
@@ -53,6 +54,7 @@ const DEFAULT_TOPICS = [
   'Neural Networks',
   'Model Evaluation',
   'Overfitting and Regularization',
+  'Gradient Descent'
 ];
 
 const FALLBACK_FLOW =
@@ -256,6 +258,7 @@ function App() {
   const [studioContent, setStudioContent] = useState('');
   const [studioDiagram, setStudioDiagram] = useState('');
   const [studioAudio, setStudioAudio] = useState('');
+  const [studioMeta, setStudioMeta] = useState(null);
   const [studioBusy, setStudioBusy] = useState(false);
 
   // Quiz state
@@ -421,6 +424,7 @@ function App() {
           adaptiveApplied: d.adaptive_applied,
           source: d.source,
           provider: d.provider,
+          mode: d.mode,
           model: d.model,
           isDemo: Boolean(d.is_demo),
           fallbackReason: d.fallback_reason || null,
@@ -441,9 +445,11 @@ function App() {
       if (targetTab === 'visual') {
         const res = await api.diagram({ topic: selectedTopic, level, adaptive });
         setStudioDiagram(res.mermaid || '');
+        setStudioMeta(res);
       } else if (targetTab === 'audio') {
         const res = await api.audioScript({ topic: selectedTopic, level, adaptive });
         setStudioAudio(res.script || '');
+        setStudioMeta(res);
       } else {
         const promptText =
           targetTab === 'code'
@@ -457,6 +463,7 @@ function App() {
           adaptive,
         });
         setStudioContent(res.answer || '');
+        setStudioMeta(res);
       }
     } catch (e) {
       notify(e.message);
@@ -703,12 +710,6 @@ function App() {
             Workspace / <b>{page}</b>
           </span>
           <div className="header-right">
-            <small>
-              <i className={health?.status === 'ok' ? 'green' : ''} />
-              {health?.status === 'ok'
-                ? `API connected (${health.ai_provider || 'demo'}${health.rag_enabled ? ' + RAG' : ''})`
-                : 'API offline'}
-            </small>
             {user ? (
               <button className="secondary header-btn" onClick={handleLogout}>
                 <LogOut size={13} /> Sign out
@@ -722,6 +723,7 @@ function App() {
         </header>
 
         <div className="content">
+
           {page === 'Overview' && (
             <>
               <div className="hero">
@@ -750,14 +752,34 @@ function App() {
                     </button>
                   )}
                 </div>
+
                 <div className="hero-art">
-                  <div className="orbit" />
-                  <div className="brain">
-                    <BrainCircuit size={65} />
+                  <div className="visual-orbit visual-orbit-one" />
+                  <div className="visual-orbit visual-orbit-two" />
+
+                  <div className="visual-core">
+                    <BrainCircuit size={58} strokeWidth={1.5} />
                   </div>
-                  <span>⌘ Python</span>
-                  <span>◈ Neural nets</span>
-                  <span>▥ Insights</span>
+
+                  <div className="visual-node visual-node-one">
+                    <Network size={19} />
+                    <span>Neural networks</span>
+                  </div>
+
+                  <div className="visual-node visual-node-two">
+                    <Code2 size={19} />
+                    <span>Python</span>
+                  </div>
+
+                  <div className="visual-node visual-node-three">
+                    <Cpu size={19} />
+                    <span>Machine learning</span>
+                  </div>
+
+                  <div className="visual-node visual-node-four">
+                    <Sparkles size={18} />
+                    <span>AI insights</span>
+                  </div>
                 </div>
               </div>
 
@@ -830,6 +852,7 @@ function App() {
             </>
           )}
 
+
           {page === 'AI Tutor' && (
             <>
               {heading(
@@ -843,7 +866,7 @@ function App() {
                     <BrainCircuit />
                     <div>
                       <b>LearnML Assistant</b>
-                      <small>● {health?.ai_provider === 'groq' ? 'Powered by Groq' : 'Demo / Ready'}</small>
+                      <small>Your personal ML learning assistant</small>
                     </div>
                     <label>{adaptive ? 'ADAPTIVE ON' : 'MANUAL LEVEL'}</label>
                   </div>
@@ -865,18 +888,7 @@ function App() {
                                 <button className="listen" onClick={stopSpeaking}>
                                   <Square size={12} /> Stop
                                 </button>
-                                {m.source && (
-                                  <span
-                                    className={'badge ' + (m.isDemo ? 'badge-demo' : 'badge-live')}
-                                    title={m.fallbackReason || (m.model ? `Model: ${m.model}` : '')}
-                                  >
-                                    {m.isDemo
-                                      ? m.source === 'fallback'
-                                        ? 'Fallback Demo'
-                                        : 'Demo Mode'
-                                      : `Live AI · ${m.provider || m.source}`}
-                                  </span>
-                                )}
+                                {(m.source || m.mode) && <AiStatusBadge meta={m} />}
                                 {m.usedRetrieval && <span className="badge">RAG Context</span>}
                                 {m.adaptiveApplied && <span className="badge">Adapted: {m.level}</span>}
                               </div>
@@ -955,7 +967,10 @@ function App() {
                 <div className="row-title" style={{ marginTop: 0 }}>
                   <div>
                     <small>INTERACTIVE TOPIC STUDIO</small>
-                    <h3>{topic}</h3>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
+                      <h3 style={{ margin: 0 }}>{topic}</h3>
+                      <AiStatusBadge meta={studioMeta} />
+                    </div>
                   </div>
                   <div className="studio-tabs">
                     {[
@@ -1052,7 +1067,7 @@ function App() {
                 'AI Code Playground',
                 'Edit, run, and debug beginner-friendly Machine Learning Python code directly in your browser sandbox.'
               )}
-              <CodePlayground level={level} adaptive={adaptive} notify={notify} />
+              <CodePlayground topics={topics} topic={topic} level={level} adaptive={adaptive} notify={notify} />
             </>
           )}
 
@@ -1063,7 +1078,7 @@ function App() {
                 'Interactive ML Visualizer',
                 'Experiment with parameters, datasets, and decision boundaries in real time.'
               )}
-              <MLVisualizer />
+              <MLVisualizer topics={topics} topic={topic} level={level} adaptive={adaptive} notify={notify} />
             </>
           )}
 
@@ -1095,6 +1110,8 @@ function App() {
               <LearningRoadmap
                 topics={topics}
                 user={user}
+                level={level}
+                adaptive={adaptive}
                 analysis={analysis}
                 recMeta={recMeta}
                 onStudyTopic={(t) => {
@@ -1160,10 +1177,13 @@ function App() {
 
               {quiz && (
                 <div className="quiz-list">
-                  <p className="muted">
-                    Topic: <b>{quiz.topic}</b> · Level: <b>{quiz.level}</b>
-                    {quiz.adaptive_applied ? ' (Adaptive)' : ''}
-                  </p>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', marginBottom: 8 }}>
+                    <p className="muted" style={{ margin: 0 }}>
+                      Topic: <b>{quiz.topic}</b> · Level: <b>{quiz.level}</b>
+                      {quiz.adaptive_applied ? ' (Adaptive)' : ''}
+                    </p>
+                    <AiStatusBadge meta={quiz} />
+                  </div>
                   {quiz.questions.map((q, i) => {
                     const fb = quizResult?.question_feedback?.[i];
                     return (
@@ -1428,8 +1448,8 @@ function App() {
                         {x === 'beginner'
                           ? 'Simple language and analogies'
                           : x === 'intermediate'
-                          ? 'Technical details, formulas and examples'
-                          : 'Mathematical intuition and trade-offs'}
+                            ? 'Technical details, formulas and examples'
+                            : 'Mathematical intuition and trade-offs'}
                       </small>
                     </button>
                   ))}

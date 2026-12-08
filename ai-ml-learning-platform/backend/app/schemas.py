@@ -94,6 +94,34 @@ class DiagramRequest(BaseModel):
         return _normalize_choice(value) if isinstance(value, str) else value
 
 
+class CodeRequest(DiagramRequest):
+    pass
+
+
+class LearningStyleRequest(BaseModel):
+    primary_mode: AllowedPreference = "text"
+    secondary_mode: AllowedPreference = "code"
+    detected_level: AllowedLevel = "beginner"
+    scores: Dict[str, int] = Field(default_factory=dict)
+    topic: Optional[str] = None
+    save_preference: bool = False
+
+    @field_validator("primary_mode", "secondary_mode", "detected_level", mode="before")
+    @classmethod
+    def normalize_fields(cls, value: str) -> str:
+        return _normalize_choice(value) if isinstance(value, str) else value
+
+
+class RoadmapRequest(BaseModel):
+    level: AllowedLevel = "beginner"
+    adaptive: bool = True
+
+    @field_validator("level", mode="before")
+    @classmethod
+    def normalize_level(cls, value: str) -> str:
+        return _normalize_choice(value) if isinstance(value, str) else value
+
+
 class ProgressRequest(BaseModel):
     topic: str = Field(min_length=1, max_length=120)
     score: int = Field(ge=0)

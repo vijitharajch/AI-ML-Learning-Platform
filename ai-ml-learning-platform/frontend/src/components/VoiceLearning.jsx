@@ -1,18 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
-import { Mic, MicOff, Pause, Play, Send, Square, Volume2 } from 'lucide-react';
+import { Mic, MicOff, Pause, Play, Send, Square, Volume2, AlertCircle } from 'lucide-react';
 import { api } from '../api';
+import AiStatusBadge from './AiStatusBadge';
 
 export default function VoiceLearning({ topics, topic, setTopic, level, adaptive, notify }) {
   const [script, setScript] = useState('');
+  const [scriptMeta, setScriptMeta] = useState(null);
   const [loading, setLoading] = useState(false);
   const [speaking, setSpeaking] = useState(false);
   const [paused, setPaused] = useState(false);
+  const [ttsError, setTtsError] = useState('');
   const [rate, setRate] = useState(1.0);
 
   const [listening, setListening] = useState(false);
   const [voiceInput, setVoiceInput] = useState('');
   const [tutorReply, setTutorReply] = useState('');
+  const [replyMeta, setReplyMeta] = useState(null);
   const [asking, setAsking] = useState(false);
   const recognitionRef = useRef(null);
 
@@ -35,9 +39,11 @@ export default function VoiceLearning({ topics, topic, setTopic, level, adaptive
 
   const generateAudioLesson = async () => {
     setLoading(true);
+    setTtsError('');
     try {
       const res = await api.audioScript({ topic, level, adaptive });
       setScript(res.script || '');
+      setScriptMeta(res);
     } catch (err) {
       notify(err.message);
     } finally {
@@ -46,7 +52,12 @@ export default function VoiceLearning({ topics, topic, setTopic, level, adaptive
   };
 
   const playText = (rawText) => {
-    if (!ttsSupported) return notify('Text-to-speech is not supported in this browser.');
+    setTtsError('');
+    if (!ttsSupported) {
+      const msg = 'Text-to-speech is not supported in this browser.';
+      setTtsError(msg);
+      return notify(msg);
+    }
     const cleaned = (rawText || '').replace(/```[\s\S]*?```/g, ' ').replace(/[#*_`]/g, ' ');
     if (!cleaned.trim()) return;
     window.speechSynthesis.cancel();
@@ -56,9 +67,10 @@ export default function VoiceLearning({ topics, topic, setTopic, level, adaptive
       setSpeaking(false);
       setPaused(false);
     };
-    utter.onerror = () => {
+    utter.onerror = (ev) => {
       setSpeaking(false);
       setPaused(false);
+      setTtsError(`Audio playback error: ${ev?.error || 'speech synthesis failed'}`);
     };
     setSpeaking(true);
     setPaused(false);
@@ -127,6 +139,7 @@ export default function VoiceLearning({ topics, topic, setTopic, level, adaptive
         adaptive,
       });
       setTutorReply(res.answer || '');
+      setReplyMeta(res);
       if (ttsSupported && res.answer) {
         playText(res.answer);
       }
@@ -181,7 +194,16 @@ export default function VoiceLearning({ topics, topic, setTopic, level, adaptive
           <button type="button" className="secondary" onClick={stopAudio}>
             <Square size={14} /> Stop
           </button>
+          {speaking && (
+            <span className="badge badge-live">{paused ? 'Paused' : 'Playing Audio'}</span>
+          )}
+          <AiStatusBadge meta={scriptMeta} />
         </div>
+        {ttsError && (
+          <div className="error-banner" style={{ marginBottom: 10 }}>
+            <AlertCircle size={14} /> <span>{ttsError}</span>
+          </div>
+        )}
 
         <div className="bubble">
           <ReactMarkdown>
@@ -231,6 +253,7 @@ export default function VoiceLearning({ topics, topic, setTopic, level, adaptive
               <button type="button" className="secondary" onClick={stopAudio}>
                 <Square size={14} /> Stop
               </button>
+              <AiStatusBadge meta={replyMeta} />
             </div>
             <div className="bubble">
               <ReactMarkdown>{tutorReply}</ReactMarkdown>

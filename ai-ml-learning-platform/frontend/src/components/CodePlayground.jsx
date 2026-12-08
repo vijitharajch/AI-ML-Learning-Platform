@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import { Code2, Play, RotateCcw, Sparkles, Trash2, AlertCircle } from 'lucide-react';
 import { api } from '../api';
+import AiStatusBadge from './AiStatusBadge';
 
 const EXAMPLES = [
   {
@@ -139,15 +140,38 @@ async function getPyodideInstance() {
   return pyodideLoaderPromise;
 }
 
-export default function CodePlayground({ level, adaptive, notify }) {
+export default function CodePlayground({ topics = [], topic, level, adaptive, notify }) {
   const [selectedId, setSelectedId] = useState(EXAMPLES[0].id);
+  const [aiTopic, setAiTopic] = useState(topic || topics[0] || 'Linear Regression');
   const [code, setCode] = useState(EXAMPLES[0].code);
   const [output, setOutput] = useState('');
   const [errorMsg, setErrorMsg] = useState('');
   const [running, setRunning] = useState(false);
+  const [generating, setGenerating] = useState(false);
   const [explaining, setExplaining] = useState(false);
   const [explanation, setExplanation] = useState('');
+  const [aiMeta, setAiMeta] = useState(null);
   const textareaRef = useRef(null);
+
+  const generateAiCode = async () => {
+    setGenerating(true);
+    setErrorMsg('');
+    try {
+      const res = await api.code({ topic: aiTopic, level, adaptive });
+      if (res.code) setCode(res.code);
+      setExplanation(
+        (res.explanation || '') +
+          (res.example_output ? `\n\n**Expected Output:**\n\`\`\`\n${res.example_output}\n\`\`\`` : '')
+      );
+      setAiMeta(res);
+      setOutput('');
+    } catch (err) {
+      setErrorMsg(err.message || 'Failed to generate AI code.');
+      notify(err.message);
+    } finally {
+      setGenerating(false);
+    }
+  };
 
   const selectExample = (id) => {
     const found = EXAMPLES.find((e) => e.id === id);
@@ -205,6 +229,7 @@ export default function CodePlayground({ level, adaptive, notify }) {
         adaptive,
       });
       setExplanation(res.answer || '');
+      setAiMeta(res);
     } catch (err) {
       notify(err.message);
     } finally {
@@ -229,6 +254,19 @@ export default function CodePlayground({ level, adaptive, notify }) {
   return (
     <div className="playground-wrap">
       <div className="quiz-config">
+        <div>
+          <label>AI Topic Code Generator</label>
+          <select value={aiTopic} onChange={(e) => setAiTopic(e.target.value)}>
+            {(topics.length ? topics : ['Linear Regression', 'Logistic Regression', 'Decision Trees', 'K-Means Clustering', 'Neural Networks']).map((t) => (
+              <option key={t} value={t}>
+                {t}
+              </option>
+            ))}
+          </select>
+        </div>
+        <button type="button" className="primary" onClick={generateAiCode} disabled={generating}>
+          <Sparkles size={14} /> {generating ? 'Generating AI Code…' : 'Generate AI Code'}
+        </button>
         <div>
           <label>Preloaded ML Example</label>
           <select value={selectedId} onChange={(e) => selectExample(e.target.value)}>
@@ -293,8 +331,13 @@ export default function CodePlayground({ level, adaptive, notify }) {
 
       {explanation && (
         <div className="panel" style={{ marginTop: 14 }}>
-          <small>AI CODE EXPLANATION</small>
-          <h3>Step-by-Step Walkthrough</h3>
+          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+            <div>
+              <small>AI CODE EXPLANATION</small>
+              <h3>Step-by-Step Walkthrough</h3>
+            </div>
+            <AiStatusBadge meta={aiMeta} />
+          </div>
           <div className="bubble">
             <ReactMarkdown>{explanation}</ReactMarkdown>
           </div>

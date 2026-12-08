@@ -1,5 +1,8 @@
 import { useMemo, useState } from 'react';
-import { RefreshCw, Play, StepForward } from 'lucide-react';
+import { RefreshCw, Play, StepForward, Sparkles } from 'lucide-react';
+import { api } from '../api';
+import MermaidDiagram from './MermaidDiagram';
+import AiStatusBadge from './AiStatusBadge';
 
 const W = 460;
 const H = 300;
@@ -122,8 +125,25 @@ function buildTreeRegions(pts, depth, maxDepth, bounds) {
 
 const COLORS = ['#8b79f5', '#4ed5a2', '#f59e0b', '#ec4899', '#38bdf8'];
 
-export default function MLVisualizer() {
+export default function MLVisualizer({ topics = [], topic, level = 'beginner', adaptive = true, notify }) {
   const [algo, setAlgo] = useState('linear');
+  const [diagramTopic, setDiagramTopic] = useState(topic || topics[0] || 'Linear Regression');
+  const [aiDiagram, setAiDiagram] = useState('');
+  const [diagramMeta, setDiagramMeta] = useState(null);
+  const [diagramBusy, setDiagramBusy] = useState(false);
+
+  const generateAiDiagram = async () => {
+    setDiagramBusy(true);
+    try {
+      const res = await api.diagram({ topic: diagramTopic, level, adaptive });
+      setAiDiagram(res.mermaid || '');
+      setDiagramMeta(res);
+    } catch (err) {
+      if (notify) notify(err.message);
+    } finally {
+      setDiagramBusy(false);
+    }
+  };
 
   // Linear Regression state
   const [noise, setNoise] = useState(1.2);
@@ -624,6 +644,39 @@ export default function MLVisualizer() {
             </>
           )}
         </div>
+      </div>
+
+      <div className="panel" style={{ marginTop: 16 }}>
+        <div className="row-title" style={{ marginTop: 0 }}>
+          <div>
+            <small>AI CONCEPT FLOWCHART GENERATOR</small>
+            <h3>Generate Topic Diagram</h3>
+          </div>
+          <AiStatusBadge meta={diagramMeta} />
+        </div>
+        <div className="quiz-config" style={{ marginTop: 10 }}>
+          <div>
+            <label>ML Topic</label>
+            <select value={diagramTopic} onChange={(e) => setDiagramTopic(e.target.value)}>
+              {(topics.length
+                ? topics
+                : ['Linear Regression', 'Logistic Regression', 'Decision Trees', 'Random Forest', 'K-Means Clustering', 'Neural Networks']
+              ).map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+            </select>
+          </div>
+          <button type="button" className="primary" onClick={generateAiDiagram} disabled={diagramBusy}>
+            <Sparkles size={14} /> {diagramBusy ? 'Generating Diagram…' : 'Generate AI Diagram'}
+          </button>
+        </div>
+        {aiDiagram ? (
+          <MermaidDiagram chart={aiDiagram} />
+        ) : (
+          <p className="muted">Select a topic and click "Generate AI Diagram" to render a live Mermaid flowchart.</p>
+        )}
       </div>
     </div>
   );
