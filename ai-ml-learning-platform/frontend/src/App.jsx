@@ -8,6 +8,8 @@ import {
   ChevronRight,
   Code2,
   Cpu,
+  Eye,
+  EyeOff,
   GraduationCap,
   LayoutDashboard,
   LogIn,
@@ -68,31 +70,55 @@ function extractMermaidBlocks(markdownText) {
   return blocks;
 }
 
-function AuthCard({ onAuthSuccess, notify }) {
+function AuthCard({ onAuthSuccess, notify, onExploreAsGuest }) {
   const [mode, setMode] = useState('login');
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
+  const validate = () => {
+    const trimmedEmail = email.trim();
+    if (mode === 'register' && fullName.trim().length < 2) {
+      return 'Please enter your full name (at least 2 characters).';
+    }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(trimmedEmail)) {
+      return 'Please enter a valid email address.';
+    }
+    if (mode === 'register' && password.length < 8) {
+      return 'Password must be at least 8 characters long.';
+    }
+    if (mode === 'login' && !password) {
+      return 'Please enter your password.';
+    }
+    return '';
+  };
+
   const submit = async (e) => {
     e.preventDefault();
+    const validationError = validate();
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
     setError('');
     setLoading(true);
     try {
+      const cleanEmail = email.trim().toLowerCase();
       if (mode === 'register') {
-        await api.register({ full_name: fullName, email, password });
-        const loggedIn = await api.login({ email, password });
+        await api.register({ full_name: fullName.trim(), email: cleanEmail, password });
+        const loggedIn = await api.login({ email: cleanEmail, password });
         notify('Account created and signed in!');
         onAuthSuccess(loggedIn.user);
       } else {
-        const loggedIn = await api.login({ email, password });
+        const loggedIn = await api.login({ email: cleanEmail, password });
         notify(`Welcome back, ${loggedIn.user.full_name}!`);
         onAuthSuccess(loggedIn.user);
       }
     } catch (err) {
-      setError(err.message);
+      setError(err.message || 'Authentication failed. Please check your credentials.');
     } finally {
       setLoading(false);
     }
@@ -127,49 +153,73 @@ function AuthCard({ onAuthSuccess, notify }) {
         Sign in to save quiz scores, unlock adaptive difficulty, and view personalized ML recommendations.
       </p>
       {error && (
-        <div className="error-banner">
-          <AlertCircle size={14} /> {error}
+        <div className="error-banner" role="alert">
+          <AlertCircle size={14} /> <span>{error}</span>
         </div>
       )}
-      <form onSubmit={submit} className="auth-form">
+      <form onSubmit={submit} className="auth-form" noValidate>
         {mode === 'register' && (
           <div>
-            <label>Full Name</label>
+            <label htmlFor="auth-fullname">Full Name</label>
             <input
+              id="auth-fullname"
               type="text"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
               placeholder="Ada Lovelace"
-              required
-              minLength={2}
+              autoComplete="name"
             />
           </div>
         )}
         <div>
-          <label>Email</label>
+          <label htmlFor="auth-email">Email</label>
           <input
+            id="auth-email"
             type="email"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             placeholder="learner@example.com"
-            required
+            autoComplete="email"
           />
         </div>
         <div>
-          <label>Password</label>
-          <input
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder={mode === 'register' ? 'At least 8 characters' : 'Your password'}
-            required
-            minLength={mode === 'register' ? 8 : 1}
-          />
+          <label htmlFor="auth-password">Password</label>
+          <div className="password-field">
+            <input
+              id="auth-password"
+              type={showPassword ? 'text' : 'password'}
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder={mode === 'register' ? 'At least 8 characters' : 'Your password'}
+              autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
+            />
+            <button
+              type="button"
+              className="password-toggle"
+              aria-label={showPassword ? 'Hide password' : 'Show password'}
+              onClick={() => setShowPassword((prev) => !prev)}
+            >
+              {showPassword ? <EyeOff size={15} /> : <Eye size={15} />}
+            </button>
+          </div>
         </div>
-        <button className="primary" type="submit" disabled={loading}>
+        <button className="primary auth-submit" type="submit" disabled={loading}>
           {loading ? 'Please wait…' : mode === 'login' ? 'Sign In' : 'Create Account'}
         </button>
       </form>
+      {onExploreAsGuest && (
+        <div className="auth-guest-wrap">
+          <div className="auth-divider">
+            <span>or</span>
+          </div>
+          <button type="button" className="secondary auth-guest-btn" onClick={onExploreAsGuest}>
+            Explore as Guest <ChevronRight size={14} />
+          </button>
+          <p className="muted" style={{ marginTop: 8, marginBottom: 0, textAlign: 'center' }}>
+            Try the AI Tutor, Code Playground, Visualizer, and Voice Studio without an account.
+          </p>
+        </div>
+      )}
     </div>
   );
 }
@@ -178,6 +228,8 @@ function App() {
   const [page, setPage] = useState('Overview');
   const [mobile, setMobile] = useState(false);
   const [user, setUser] = useState(null);
+  const [authChecking, setAuthChecking] = useState(true);
+  const [guestMode, setGuestMode] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
 
   const [topics, setTopics] = useState(DEFAULT_TOPICS);
@@ -282,6 +334,16 @@ function App() {
 
   const refresh = async () => {
     try {
+      const me = await api.me();
+      setUser(me);
+      await loadUserData();
+    } catch {
+      setUser(null);
+    } finally {
+      setAuthChecking(false);
+    }
+
+    try {
       const [h, t] = await Promise.all([api.health(), api.topics().catch(() => ({ topics: DEFAULT_TOPICS }))]);
       setHealth(h);
       if (Array.isArray(t.topics) && t.topics.length) {
@@ -304,14 +366,6 @@ function App() {
     } catch {
       // Optional ML endpoint
     }
-
-    try {
-      const me = await api.me();
-      setUser(me);
-      await loadUserData();
-    } catch {
-      setUser(null);
-    }
   };
 
   useEffect(() => {
@@ -320,7 +374,9 @@ function App() {
 
   const handleAuthSuccess = async (authenticatedUser) => {
     setUser(authenticatedUser);
+    setGuestMode(false);
     setShowAuthModal(false);
+    setPage('Overview');
     await loadUserData();
   };
 
@@ -331,6 +387,8 @@ function App() {
       // Ignore network errors on logout
     }
     setUser(null);
+    setGuestMode(false);
+    setPage('Overview');
     setProgress({ attempts: [], average_score: 0, total_attempts: 0 });
     setRecs([]);
     setRecMeta(null);
@@ -498,6 +556,87 @@ function App() {
       <b>{value}</b>
     </div>
   );
+
+  if (authChecking) {
+    return (
+      <div className="auth-landing">
+        <div className="panel auth-loading">
+          <div className="logo" style={{ margin: '0 auto 14px' }}>
+            <BrainCircuit size={22} />
+          </div>
+          <h3>Checking your session…</h3>
+          <p className="muted">Connecting to LearnML workspace</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user && !guestMode) {
+    return (
+      <div className="auth-landing">
+        <div className="auth-landing-inner">
+          <div className="auth-landing-hero">
+            <div className="brand" style={{ paddingBottom: 20 }}>
+              <div className="logo">
+                <BrainCircuit size={22} />
+              </div>
+              <div>
+                <b>LearnML</b>
+                <small>AI-POWERED ML STUDIO</small>
+              </div>
+            </div>
+            <label className="auth-pill">
+              <Sparkles size={12} /> PERSONALIZED MACHINE LEARNING PLATFORM
+            </label>
+            <h1>
+              Master Machine Learning with <em>Your Personal AI Tutor</em>
+            </h1>
+            <p className="auth-lead">
+              Learn concepts in text, Python code, Mermaid diagrams, and voice—backed by adaptive
+              quizzes, a browser Python sandbox, interactive ML visualizers, and a personalized
+              mastery roadmap.
+            </p>
+            <div className="auth-highlights">
+              <div className="auth-highlight">
+                <MessageCircle size={16} />
+                <div>
+                  <b>AI Tutor &amp; Multi-Mode Studio</b>
+                  <small>Beginner to advanced explanations, code, diagrams &amp; audio</small>
+                </div>
+              </div>
+              <div className="auth-highlight">
+                <Terminal size={16} />
+                <div>
+                  <b>Code Playground &amp; ML Visualizer</b>
+                  <small>Run Python in-browser and explore 5 live ML algorithms</small>
+                </div>
+              </div>
+              <div className="auth-highlight">
+                <Map size={16} />
+                <div>
+                  <b>Adaptive Quizzes &amp; Roadmap</b>
+                  <small>Track mastery, detect learning preferences, and level up</small>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="auth-landing-card">
+            <AuthCard
+              onAuthSuccess={handleAuthSuccess}
+              notify={notify}
+              onExploreAsGuest={() => {
+                setGuestMode(true);
+                setPage('Overview');
+                notify('Exploring in guest mode — sign in anytime to save progress.');
+              }}
+            />
+          </div>
+        </div>
+        {toast && <div className="toast">{toast}</div>}
+      </div>
+    );
+  }
 
   return (
     <div className="shell">
