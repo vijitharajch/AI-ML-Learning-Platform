@@ -139,7 +139,13 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-retriever = Retriever()
+retriever = None
+
+def get_retriever():
+    global retriever
+    if retriever is None:
+        retriever = Retriever()
+    return retriever
 
 
 @app.get("/")
@@ -153,7 +159,7 @@ def health():
         "status": "ok",
         "ai_configured": is_ai_configured(),
         "ai_provider": ai_provider(),
-        "rag_enabled": retriever.collection is not None,
+        "rag_enabled": os.getenv("RAG_ENABLED", "true").lower() == "true",
     }
 
 
@@ -179,7 +185,7 @@ def topics():
 @app.post("/api/chat")
 def chat(payload: ChatRequest):
     try:
-        context = retriever.search(payload.message)
+        context = get_retriever().search(payload.message)
 
         result = tutor_with_meta(
             payload.message,
