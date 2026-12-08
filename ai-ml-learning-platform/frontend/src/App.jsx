@@ -419,6 +419,11 @@ function App() {
           usedRetrieval: d.used_retrieval,
           level: d.level,
           adaptiveApplied: d.adaptive_applied,
+          source: d.source,
+          provider: d.provider,
+          model: d.model,
+          isDemo: Boolean(d.is_demo),
+          fallbackReason: d.fallback_reason || null,
         },
       ]);
     } catch (e) {
@@ -860,6 +865,18 @@ function App() {
                                 <button className="listen" onClick={stopSpeaking}>
                                   <Square size={12} /> Stop
                                 </button>
+                                {m.source && (
+                                  <span
+                                    className={'badge ' + (m.isDemo ? 'badge-demo' : 'badge-live')}
+                                    title={m.fallbackReason || (m.model ? `Model: ${m.model}` : '')}
+                                  >
+                                    {m.isDemo
+                                      ? m.source === 'fallback'
+                                        ? 'Fallback Demo'
+                                        : 'Demo Mode'
+                                      : `Live AI · ${m.provider || m.source}`}
+                                  </span>
+                                )}
                                 {m.usedRetrieval && <span className="badge">RAG Context</span>}
                                 {m.adaptiveApplied && <span className="badge">Adapted: {m.level}</span>}
                               </div>

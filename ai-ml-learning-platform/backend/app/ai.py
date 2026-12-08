@@ -1,8 +1,11 @@
 import os
 import json
+import logging
 import re
 # pyrefly: ignore[missing-import]
 from openai import OpenAI
+
+logger = logging.getLogger("learnml.ai")
 
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 DEFAULT_GROQ_MODEL = "llama-3.3-70b-versatile"
@@ -222,10 +225,31 @@ TOPIC_SAMPLE_QUESTIONS = {
 }
 
 
+def _clean_env(name, default=""):
+    raw = os.getenv(name, default)
+    if not isinstance(raw, str):
+        return default
+    return raw.strip().strip('"').strip("'").strip()
+
+
+def _sanitize_error_text(exc):
+    text = f"{type(exc).__name__}: {exc}"
+    text = re.sub(r"\b(?:gsk_|sk-)[A-Za-z0-9_-]{8,}\b", "[REDACTED_KEY]", text)
+    return text[:240]
+
+
+def _groq_base_url():
+    raw = _clean_env("GROQ_BASE_URL") or GROQ_BASE_URL
+    raw = raw.rstrip("/")
+    if raw.endswith("/chat/completions"):
+        raw = raw[: -len("/chat/completions")]
+    return raw or GROQ_BASE_URL
+
+
 def ai_provider():
-    if os.getenv("GROQ_API_KEY", "").strip():
+    if _clean_env("GROQ_API_KEY"):
         return "groq"
-    if os.getenv("OPENAI_API_KEY", "").strip():
+    if _clean_env("OPENAI_API_KEY"):
         return "openai"
     return "demo"
 
@@ -236,8 +260,8 @@ def is_ai_configured():
 
 def _model_name():
     if ai_provider() == "openai":
-        return os.getenv("OPENAI_MODEL", "").strip() or "gpt-4.1-mini"
-    return os.getenv("GROQ_MODEL", "").strip() or DEFAULT_GROQ_MODEL
+        return _clean_env("OPENAI_MODEL") or "gpt-4.1-mini"
+    return _clean_env("GROQ_MODEL") or DEFAULT_GROQ_MODEL
 
 
 def model_name():
@@ -248,13 +272,28 @@ def client():
     provider = ai_provider()
 
     if provider == "groq":
-        key = os.getenv("GROQ_API_KEY", "").strip()
-        base_url = os.getenv("GROQ_BASE_URL", "").strip() or GROQ_BASE_URL
-        return OpenAI(api_key=key, base_url=base_url)
+        key = _clean_env("GROQ_API_KEY")
+        base_url = _groq_base_url()
+        try:
+            return OpenAI(api_key=key, base_url=base_url)
+        except Exception as exc:
+            logger.warning(
+                "Failed to initialize Groq OpenAI client: base_url=%s error=%s",
+                base_url,
+                _sanitize_error_text(exc),
+            )
+            return None
 
     if provider == "openai":
-        key = os.getenv("OPENAI_API_KEY", "").strip()
-        return OpenAI(api_key=key)
+        key = _clean_env("OPENAI_API_KEY")
+        try:
+            return OpenAI(api_key=key)
+        except Exception as exc:
+            logger.warning(
+                "Failed to initialize OpenAI client: error=%s",
+                _sanitize_error_text(exc),
+            )
+            return None
 
     return None
 
@@ -349,14 +388,24 @@ def _demo_tutor(message, level, preference, context="", learner_profile=None):
     return "\n".join(lines)
 
 
-def tutor(message, level, preference, context, history, learner_profile=None):
+def tutor_with_meta(message, level, preference, context, history, learner_profile=None):
+    provider = ai_provider()
+    active_model = model_name()
     c = client()
     lvl = normalize_level(level)
     pref = (preference or "text").strip().lower()
     if pref not in PREFERENCE_GUIDANCE:
         pref = "text"
     if not c:
-        return _demo_tutor(message, lvl, pref, context, learner_profile)
+        logger.info("Tutor running in demo mode (provider=%s)", provider)
+        return {
+            "answer": _demo_tutor(message, lvl, pref, context, learner_profile),
+            "source": "demo",
+            "provider": provider,
+            "model": active_model if provider != "demo" else "demo",
+            "is_demo": True,
+            "fallback_reason": "No API key configured or client initialization failed" if provider != "demo" else None,
+        }
 
     level_hint = LEVEL_GUIDANCE.get(lvl, LEVEL_GUIDANCE["beginner"])
     pref_hint = PREFERENCE_GUIDANCE.get(pref, PREFERENCE_GUIDANCE["text"])
@@ -387,10 +436,44 @@ def tutor(message, level, preference, context, history, learner_profile=None):
 
     msgs.append({"role": "user", "content": message})
     try:
-        result = c.chat.completions.create(model=model_name(), messages=msgs, temperature=0.4)
-        return result.choices[0].message.content or "No response generated."
-    except Exception:
-        return _demo_tutor(message, lvl, pref, context, learner_profile)
+        result = c.chat.completions.create(model=active_model, messages=msgs, temperature=0.4)
+        content = result.choices[0].message.content or "No response generated."
+        logger.info("Tutor completion succeeded: provider=%s model=%s", provider, active_model)
+        return {
+            "answer": content,
+            "source": provider,
+            "provider": provider,
+            "model": active_model,
+            "is_demo": False,
+            "fallback_reason": None,
+        }
+    except Exception as exc:
+        reason = _sanitize_error_text(exc)
+        logger.warning(
+            "Tutor completion failed, returning fallback: provider=%s model=%s error=%s",
+            provider,
+            active_model,
+            reason,
+        )
+        return {
+            "answer": _demo_tutor(message, lvl, pref, context, learner_profile),
+            "source": "fallback",
+            "provider": provider,
+            "model": active_model,
+            "is_demo": True,
+            "fallback_reason": reason,
+        }
+
+
+def tutor(message, level, preference, context, history, learner_profile=None):
+    return tutor_with_meta(
+        message,
+        level,
+        preference,
+        context,
+        history,
+        learner_profile=learner_profile,
+    )["answer"]
 
 
 def sample_quiz(topic, count, level="beginner"):
@@ -852,7 +935,12 @@ def generate_mermaid_diagram(topic, level="beginner"):
         cleaned = sanitize_mermaid(raw)
         if validate_mermaid(cleaned):
             return {"topic": topic_name, "level": lvl, "mermaid": cleaned, "source": "groq"}
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning(
+            "Diagram generation failed, using fallback: provider=%s model=%s error=%s",
+            ai_provider(),
+            model_name(),
+            _sanitize_error_text(exc),
+        )
 
     return {"topic": topic_name, "level": lvl, **fallback}

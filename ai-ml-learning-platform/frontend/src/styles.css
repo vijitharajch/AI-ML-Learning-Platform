@@ -16,6 +16,8 @@
 .error-banner{display:flex;align-items:center;gap:6px;background:#3a1d2a;border:1px solid #7d334c;color:#f7b6c8;padding:9px 11px;border-radius:7px;font-size:11px;margin:10px 0}
 .msg-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:8px}
 .badge{font-size:9px;padding:3px 7px;border-radius:99px;background:#272747;border:1px solid #59518b;color:#c6bdff}
+.badge-live{background:#14352d;border-color:#3c9c7a;color:#9de5ca}
+.badge-demo{background:#3a2815;border-color:#9e6b2b;color:#fcd38d}
 .checkbox-row{display:flex!important;align-items:center;gap:8px;cursor:pointer;font-size:11px;color:#cbd4e4}
 .checkbox-row input{width:auto}
 .studio-tabs{display:flex;gap:8px;flex-wrap:wrap}

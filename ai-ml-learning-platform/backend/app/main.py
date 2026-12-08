@@ -16,7 +16,8 @@ from sqlalchemy.orm import Session
 
 load_dotenv(Path(__file__).resolve().parent.parent / ".env")
 
-from .ai import ai_provider, generate_mermaid_diagram, is_ai_configured, quiz, tutor
+from .ai import ai_provider, generate_mermaid_diagram, is_ai_configured, quiz, tutor as _default_tutor, tutor_with_meta
+tutor = _default_tutor
 from .auth import (
     create_user_session,
     get_current_user,
@@ -212,18 +213,42 @@ def chat(
             )
             adaptive_applied = True
 
-        return {
-            "answer": tutor(
+        if tutor is _default_tutor:
+            tutor_res = tutor_with_meta(
                 payload.message,
                 effective_level,
                 payload.preference,
                 context,
                 payload.history,
                 learner_profile=learner_profile,
-            ),
+            )
+        else:
+            answer = tutor(
+                payload.message,
+                effective_level,
+                payload.preference,
+                context,
+                payload.history,
+                learner_profile=learner_profile,
+            )
+            tutor_res = {
+                "answer": answer,
+                "source": ai_provider(),
+                "provider": ai_provider(),
+                "model": None,
+                "is_demo": ai_provider() == "demo",
+                "fallback_reason": None,
+            }
+        return {
+            "answer": tutor_res["answer"],
             "used_retrieval": bool(context),
             "level": effective_level,
             "adaptive_applied": adaptive_applied,
+            "source": tutor_res["source"],
+            "provider": tutor_res["provider"],
+            "model": tutor_res["model"],
+            "is_demo": tutor_res["is_demo"],
+            "fallback_reason": tutor_res["fallback_reason"],
         }
     except HTTPException:
         raise
@@ -282,7 +307,7 @@ def create_audio_script(
                 topic=payload.topic,
                 default_level=payload.level,
             )
-        script = tutor(
+        script_res = tutor_with_meta(
             f"Give a concise, spoken audio-friendly explanation of {payload.topic}.",
             effective_level,
             "audio",
@@ -293,8 +318,11 @@ def create_audio_script(
         return {
             "topic": payload.topic,
             "level": effective_level,
-            "script": script,
+            "script": script_res["answer"],
             "used_retrieval": bool(context),
+            "source": script_res["source"],
+            "is_demo": script_res["is_demo"],
+            "fallback_reason": script_res["fallback_reason"],
         }
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"Audio script generation failed: {exc}")

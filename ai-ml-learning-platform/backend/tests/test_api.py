@@ -671,3 +671,57 @@ def test_ensure_schema_preserves_legacy_records(tmp_path):
             assert tuple(rows[0]) == ("Legacy Topic", 4, 5, None)
     finally:
         legacy_engine.dispose()
+
+
+def test_chat_reports_live_vs_demo_and_fallback_metadata(client, monkeypatch):
+    demo_res = client.post(
+        "/api/chat",
+        json={"message": "Explain KNN", "level": "beginner", "preference": "text", "history": []},
+    )
+    assert demo_res.status_code == 200
+    demo_body = demo_res.json()
+    assert demo_body["source"] == "demo"
+    assert demo_body["is_demo"] is True
+
+    monkeypatch.setenv("GROQ_API_KEY", '"gsk_testsecret1234567890"')
+
+    class FakeSuccessClient:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(**_kwargs):
+                    return SimpleNamespace(
+                        choices=[SimpleNamespace(message=SimpleNamespace(content="Live Groq reply"))]
+                    )
+
+    monkeypatch.setattr(ai_module, "client", lambda: FakeSuccessClient())
+    live_res = client.post(
+        "/api/chat",
+        json={"message": "Explain KNN", "level": "beginner", "preference": "text", "history": []},
+    )
+    assert live_res.status_code == 200
+    live_body = live_res.json()
+    assert live_body["answer"] == "Live Groq reply"
+    assert live_body["source"] == "groq"
+    assert live_body["is_demo"] is False
+    assert live_body["fallback_reason"] is None
+
+    class FakeErrorClient:
+        class chat:
+            class completions:
+                @staticmethod
+                def create(**_kwargs):
+                    raise RuntimeError("Invalid API key gsk_testsecret1234567890")
+
+    monkeypatch.setattr(ai_module, "client", lambda: FakeErrorClient())
+    fb_res = client.post(
+        "/api/chat",
+        json={"message": "Explain KNN", "level": "beginner", "preference": "text", "history": []},
+    )
+    assert fb_res.status_code == 200
+    fb_body = fb_res.json()
+    assert fb_body["source"] == "fallback"
+    assert fb_body["is_demo"] is True
+    assert "RuntimeError" in fb_body["fallback_reason"]
+    assert "gsk_testsecret1234567890" not in fb_body["fallback_reason"]
+    assert "[REDACTED_KEY]" in fb_body["fallback_reason"]
