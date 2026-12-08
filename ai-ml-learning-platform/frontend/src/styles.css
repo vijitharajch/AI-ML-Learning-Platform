@@ -26,3 +26,14 @@
 .modal-backdrop{position:fixed;inset:0;background:rgba(6,10,20,.78);display:grid;place-items:center;padding:16px;z-index:40}
 .modal-inner{position:relative;width:100%;max-width:440px}
 .modal-close{position:absolute;top:12px;right:12px;background:#1b2740;border:1px solid #34415e;border-radius:6px;padding:5px;color:#cbd4e4;z-index:2}
+.code-editor{width:100%;min-height:280px;background:#0b1220;border:1px solid #34415b;border-radius:8px;padding:12px;color:#a9d9e8;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:12px;line-height:1.55;resize:vertical}
+.code-output{margin:0;min-height:280px;background:#0b1220;border:1px solid #26344c;border-radius:8px;padding:12px;color:#9de5ca;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;font-size:12px;line-height:1.55;white-space:pre-wrap;overflow:auto}
+.viz-svg{width:100%;height:auto;background:#0b1220;border:1px solid #26344c;border-radius:8px;cursor:crosshair;display:block}
+.roadmap-list{display:grid;gap:12px}
+.roadmap-step-head{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.roadmap-step-head h3{margin:4px 0 0}
+.roadmap-icon{width:36px;height:36px;border-radius:9px;background:#172238;display:grid;place-items:center}
+.roadmap-actions{display:flex;gap:8px}
+.roadmap-actions .primary,.roadmap-actions .secondary{margin-top:0;display:inline-flex;align-items:center;gap:6px}
+.current-step{border-color:#8a7af0}
+.done-step{border-color:#3c9c7a}

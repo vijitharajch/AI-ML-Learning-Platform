@@ -155,10 +155,13 @@ app = FastAPI(
 )
 
 origins = _parse_origins(os.getenv("FRONTEND_ORIGINS"))
+if "https://ai-ml-learning-platform-seven.vercel.app" not in origins and "*" not in origins:
+    origins = [*origins, "https://ai-ml-learning-platform-seven.vercel.app"]
 
 app.add_middleware(
     CORSMiddleware,
     allow_origins=origins,
+    allow_origin_regex=r"^https://ai-ml-learning-platform(-[a-z0-9-]+)?\.vercel\.app$",
     allow_credentials="*" not in origins,
     allow_methods=["*"],
     allow_headers=["*"],

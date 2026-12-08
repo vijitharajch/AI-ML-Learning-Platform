@@ -12,15 +12,19 @@ import {
   LayoutDashboard,
   LogIn,
   LogOut,
+  Map,
   Menu,
   MessageCircle,
+  Mic,
   Network,
   RefreshCw,
   Send,
   Settings,
+  Sliders,
   Sparkles,
   Square,
   Star,
+  Terminal,
   Trophy,
   UserPlus,
   Volume2,
@@ -29,6 +33,11 @@ import {
 } from 'lucide-react';
 import { api } from './api';
 import MermaidDiagram from './components/MermaidDiagram';
+import LearningStyleOnboarding from './components/LearningStyleOnboarding';
+import CodePlayground from './components/CodePlayground';
+import MLVisualizer from './components/MLVisualizer';
+import VoiceLearning from './components/VoiceLearning';
+import LearningRoadmap from './components/LearningRoadmap';
 
 const DEFAULT_TOPICS = [
   'Introduction to Machine Learning',
@@ -220,6 +229,33 @@ function App() {
 
   const [toast, setToast] = useState('');
   const [rating, setRating] = useState(5);
+  const [learningStyleProfile, setLearningStyleProfile] = useState(() => {
+    try {
+      const raw = localStorage.getItem('learnml_style_profile');
+      return raw ? JSON.parse(raw) : null;
+    } catch {
+      return null;
+    }
+  });
+
+  const applyLearningStyleProfile = async (profile) => {
+    setLearningStyleProfile(profile);
+    setPref(profile.primaryMode);
+    setLevel(profile.detectedLevel);
+    try {
+      localStorage.setItem('learnml_style_profile', JSON.stringify(profile));
+    } catch {
+      // ignore storage errors
+    }
+    if (user) {
+      try {
+        await api.feedback({ topic, rating: 5, preference: profile.primaryMode });
+      } catch {
+        // non-blocking
+      }
+    }
+    notify(`Learning style set to ${profile.primaryMode} (${profile.detectedLevel})`);
+  };
 
   const notify = (msg) => {
     setToast(msg);
@@ -233,6 +269,9 @@ function App() {
       setRecs(r.recommendations || []);
       setRecMeta(r);
       setAnalysis(a);
+      if (!learningStyleProfile && a?.preferred_format) {
+        setPref(a.preferred_format);
+      }
     } catch {
       setProgress({ attempts: [], average_score: 0, total_attempts: 0 });
       setRecs([]);
@@ -431,7 +470,12 @@ function App() {
     ['Overview', LayoutDashboard],
     ['AI Tutor', MessageCircle],
     ['Learn Topics', BookOpen],
+    ['Learning Style', Sliders],
+    ['Code Playground', Terminal],
+    ['ML Visualizer', Network],
     ['Practice Quiz', GraduationCap],
+    ['Voice Learning', Mic],
+    ['Roadmap', Map],
     ['Progress', BarChart3],
     ['ML Lab', Cpu],
     ['Preferences', Settings],
@@ -556,6 +600,11 @@ function App() {
                   <button className="link" onClick={() => setPage('Learn Topics')}>
                     Explore topics
                   </button>
+                  {!learningStyleProfile && (
+                    <button className="link" onClick={() => setPage('Learning Style')}>
+                      Detect learning style →
+                    </button>
+                  )}
                 </div>
                 <div className="hero-art">
                   <div className="orbit" />
@@ -821,6 +870,88 @@ function App() {
                   </button>
                 ))}
               </div>
+            </>
+          )}
+
+          {page === 'Learning Style' && (
+            <>
+              {heading(
+                'PERSONALIZED ONBOARDING',
+                'Smart Learning Style Detection',
+                'Take a short questionnaire to tailor explanations, code, diagrams, and audio to your preferences.'
+              )}
+              <LearningStyleOnboarding
+                currentLevel={level}
+                currentPref={pref}
+                savedProfile={learningStyleProfile}
+                onApplyProfile={applyLearningStyleProfile}
+              />
+            </>
+          )}
+
+          {page === 'Code Playground' && (
+            <>
+              {heading(
+                'HANDS-ON PYTHON SANDBOX',
+                'AI Code Playground',
+                'Edit, run, and debug beginner-friendly Machine Learning Python code directly in your browser sandbox.'
+              )}
+              <CodePlayground level={level} adaptive={adaptive} notify={notify} />
+            </>
+          )}
+
+          {page === 'ML Visualizer' && (
+            <>
+              {heading(
+                'INTERACTIVE INTUITION',
+                'Interactive ML Visualizer',
+                'Experiment with parameters, datasets, and decision boundaries in real time.'
+              )}
+              <MLVisualizer />
+            </>
+          )}
+
+          {page === 'Voice Learning' && (
+            <>
+              {heading(
+                'AUDIO & SPEECH STUDIO',
+                'Voice-Based Learning',
+                'Listen to spoken ML lessons with playback controls or ask questions using speech-to-text.'
+              )}
+              <VoiceLearning
+                topics={topics}
+                topic={topic}
+                setTopic={setTopic}
+                level={level}
+                adaptive={adaptive}
+                notify={notify}
+              />
+            </>
+          )}
+
+          {page === 'Roadmap' && (
+            <>
+              {heading(
+                'STRUCTURED MASTERY PATH',
+                'Adaptive Learning Roadmap',
+                'Follow a personalized sequence of ML topics with progress milestones and next-topic recommendations.'
+              )}
+              <LearningRoadmap
+                topics={topics}
+                user={user}
+                analysis={analysis}
+                recMeta={recMeta}
+                onStudyTopic={(t) => {
+                  setTopic(t);
+                  setPage('Learn Topics');
+                  openTopicStudio(t, pref === 'audio' ? 'audio' : pref === 'visual' ? 'visual' : pref === 'code' ? 'code' : 'text');
+                }}
+                onQuizTopic={(t) => {
+                  setTopic(t);
+                  setPage('Practice Quiz');
+                }}
+                onOpenAuth={() => setShowAuthModal(true)}
+              />
             </>
           )}
 

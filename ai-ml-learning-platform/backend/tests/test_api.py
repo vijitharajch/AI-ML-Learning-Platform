@@ -99,6 +99,17 @@ def test_health_providers_and_cors(client, monkeypatch):
     }
     assert res_demo.headers.get("access-control-allow-origin") == "http://localhost:5173"
 
+    res_vercel = client.get(
+        "/api/health",
+        headers={"Origin": "https://ai-ml-learning-platform-seven.vercel.app"},
+    )
+    assert res_vercel.status_code == 200
+    assert (
+        res_vercel.headers.get("access-control-allow-origin")
+        == "https://ai-ml-learning-platform-seven.vercel.app"
+    )
+    assert res_vercel.headers.get("access-control-allow-credentials") == "true"
+
     monkeypatch.setenv("GROQ_API_KEY", "test-groq-placeholder")
     res_groq = client.get("/api/health")
     assert res_groq.status_code == 200
